@@ -1,0 +1,23 @@
+# Bygger appen, starter den i simulator og tar skjermbilde. Trenger ingen Apple-nøkkel.
+name: Simulator
+on: {workflow_dispatch: }
+permissions: {contents: read}
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 20
+    defaults: {run: {working-directory: app}}
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install -q xcodegen && xcodegen generate && xcodebuild -version
+      - run: |
+          set -o pipefail
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;print([d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v if d['name'].startswith('iPhone')][-1])")
+          xcodebuild -project PrivatAI.xcodeproj -scheme PrivatAI -destination "id=$ID" -derivedDataPath dd CODE_SIGNING_ALLOWED=NO build | tail -40
+          xcrun simctl bootstatus "$ID" -b
+          xcrun simctl install "$ID" dd/Build/Products/Debug-iphonesimulator/PrivatAI.app
+          xcrun simctl launch "$ID" com.elm-as.privatai; sleep 10
+          xcrun simctl io "$ID" screenshot skjerm.png
+          xcrun simctl spawn "$ID" launchctl list | grep com.elm-as.privatai
+      - uses: actions/upload-artifact@v4
+        with: {name: skjerm, path: app/skjerm.png}

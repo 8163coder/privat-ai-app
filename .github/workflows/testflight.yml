@@ -1,0 +1,67 @@
+# Bygger, signerer og laster opp til TestFlight. Samme oppskrift som The Last Rail.
+# Trenger hemmelighetene ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 og APPLE_TEAM_ID.
+name: TestFlight
+on: {workflow_dispatch: }
+permissions: {contents: read}
+env: {BUNDLE_ID: com.elm-as.privatai}
+jobs:
+  upload:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lag prosjekt
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          brew install -q xcodegen && cd app && xcodegen generate && xcodebuild -version
+      - name: Sertifikat og profil
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p sign && cd sign
+          /usr/bin/openssl genrsa -out key.pem 2048 2>/dev/null
+          /usr/bin/openssl req -new -key key.pem -out csr.pem -subj "/CN=Privat AI CI"
+          python3 -m pip install --quiet --break-system-packages pyjwt cryptography
+          python3 ../.github/scripts/asc.py
+          if [ "$(cat app_exists)" != yes ]; then
+            echo "::error::Lag appen i App Store Connect først: Apper, +, Ny app, pakke-ID $BUNDLE_ID. Kjør så på nytt."; exit 1
+          fi
+          /usr/bin/openssl x509 -inform der -in dist.cer -out cert.pem
+          /usr/bin/openssl pkcs12 -export -inkey key.pem -in cert.pem -out dist.p12 -passout pass:ci
+          KC=$RUNNER_TEMP/sign.keychain-db
+          security create-keychain -p ci "$KC"; security set-keychain-settings -lut 3600 "$KC"; security unlock-keychain -p ci "$KC"
+          security import dist.p12 -k "$KC" -P ci -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ci "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          security cms -D -i app.mobileprovision > profile.plist
+          UUID=$(/usr/libexec/PlistBuddy -c "Print :UUID" profile.plist)
+          for d in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+            mkdir -p "$d"; cp app.mobileprovision "$d/$UUID.mobileprovision"
+          done
+          echo "UUID=$UUID" >> $GITHUB_ENV; echo "KC=$KC" >> $GITHUB_ENV
+          mkdir -p ~/.appstoreconnect/private_keys
+          printf '%s' "$ASC_KEY_P8" > ~/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8
+      - name: Bygg og signer
+        env: {TEAM: "${{ secrets.APPLE_TEAM_ID }}"}
+        run: |
+          set -o pipefail; cd app
+          xcodebuild -project PrivatAI.xcodeproj -scheme PrivatAI -configuration Release -destination 'generic/platform=iOS' -archivePath a.xcarchive \
+            DEVELOPMENT_TEAM=$TEAM CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" PROVISIONING_PROFILE_SPECIFIER=$UUID \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} OTHER_CODE_SIGN_FLAGS="--keychain $KC" archive | tail -40
+          python3 - <<P
+          import plistlib
+          plistlib.dump({"method":"app-store-connect","teamID":"$TEAM","signingStyle":"manual","signingCertificate":"Apple Distribution","provisioningProfiles":{"$BUNDLE_ID":"$UUID"},"uploadSymbols":False},open("e.plist","wb"))
+          P
+          xcodebuild -exportArchive -archivePath a.xcarchive -exportOptionsPlist e.plist -exportPath ut | tail -20
+      - name: Last opp
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: xcrun altool --upload-app -f "$(ls app/ut/*.ipa | head -1)" -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+      - name: Rydd opp
+        if: always()
+        run: |
+          [ -n "$KC" ] && security delete-keychain "$KC" || true
+          rm -rf sign ~/.appstoreconnect

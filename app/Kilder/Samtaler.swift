@@ -1,0 +1,159 @@
+import SwiftUI
+
+enum Valg: Hashable { case ny(UUID), samtale(Samtale) }
+
+struct Hoved: View {
+    @Environment(Tilstand.self) private var t
+    @State private var valgt: Valg?
+    @State private var sok = ""
+    @State private var innst = false
+    @State private var endres: Samtale?
+    @State private var nyTittel = ""
+    private var treff: [Samtale] { sok.isEmpty ? t.samtaler : t.samtaler.filter { $0.tittel.localizedCaseInsensitiveContains(sok) } }
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $valgt) {
+                ForEach(treff) { s in
+                    NavigationLink(value: Valg.samtale(s)) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(s.tittel).lineLimit(1)
+                            Text(Date(timeIntervalSince1970: s.endret), format: .relative(presentation: .named)).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .swipeActions { Button("Slett", systemImage: "trash", role: .destructive) { slett(s) } }
+                    .contextMenu {
+                        Button("Gi nytt navn", systemImage: "pencil") { nyTittel = s.tittel; endres = s }
+                        Button("Slett", systemImage: "trash", role: .destructive) { slett(s) }
+                    }
+                }
+            }
+            .overlay { if t.samtaler.isEmpty { ContentUnavailableView("Ingen samtaler ennå", systemImage: "bubble.left", description: Text("Trykk på blyanten for å starte.")) } }
+            .navigationTitle("Samtaler").searchable(text: $sok, prompt: "Søk i titler")
+            .refreshable { await t.oppdater() }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Innstillinger", systemImage: "gearshape") { innst = true } }
+                ToolbarItem(placement: .primaryAction) { Button("Ny samtale", systemImage: "square.and.pencil") { valgt = .ny(UUID()) } }
+            }
+        } detail: {
+            switch valgt {
+            case .ny(let u): ChatView(t, nil).id(u)
+            case .samtale(let s): ChatView(t, s).id(s.id)
+            case nil: ContentUnavailableView("Velg en samtale", systemImage: "bubble.left.and.bubble.right")
+            }
+        }
+        .task { await t.oppdater() }
+        .sheet(isPresented: $innst) { Innstillinger() }
+        .alert("Nytt navn", isPresented: Binding { endres != nil } set: { if !$0 { endres = nil } }) {
+            TextField("Navn", text: $nyTittel)
+            Button("Avbryt", role: .cancel) {}
+            Button("Lagre") { if let s = endres, !nyTittel.isEmpty { let n = String(nyTittel.prefix(100)); Task { await t.gjorOm(s, n) } } }
+        }
+    }
+    private func slett(_ s: Samtale) {
+        if case .samtale(let v) = valgt, v.id == s.id { valgt = nil }
+        Task { await t.slett(s) }
+    }
+}
+
+struct ChatView: View {
+    @Environment(\.scenePhase) private var fase
+    @State private var c: Chat
+    @AppStorage("tenk") private var tenk = "low"
+    @FocusState private var skriver: Bool
+    init(_ t: Tilstand, _ s: Samtale?) { _c = State(initialValue: Chat(t, s)) }
+    private var statustekst: String? {
+        switch c.status { case nil, "skriver": nil; case "ko": "Venter i kø …"; case "sender": "Sender …"; default: "Tenker …" }
+    }
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                ForEach(Array(c.meldinger.enumerated()), id: \.offset) { _, m in Boble(rolle: m.rolle, tekst: m.tekst, avbrutt: m.avbrutt) }
+                if !c.svar.isEmpty { Boble(rolle: "assistant", tekst: c.svar, avbrutt: false) }
+                if let s = statustekst { HStack(spacing: 8) { ProgressView(); Text(s).foregroundStyle(.secondary) } }
+                if let f = c.feil { Label(f, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.red) }
+            }.padding().frame(maxWidth: 760).frame(maxWidth: .infinity)
+        }
+        .defaultScrollAnchor(.bottom).scrollDismissesKeyboard(.interactively)
+        .overlay {
+            if c.laster { ProgressView() }
+            else if c.meldinger.isEmpty && c.status == nil { ContentUnavailableView("Hva lurer du på?", systemImage: "sparkles", description: Text("Alt du skriver blir på din egen server.")) }
+        }
+        .safeAreaInset(edge: .bottom) { felt }
+        .navigationTitle(c.tittel)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            Menu {
+                Picker("Tenking", selection: $tenk) { Text("Rask").tag("low"); Text("Vanlig").tag("medium"); Text("Grundig (tregere)").tag("high") }
+            } label: { Label("Tenking", systemImage: tenk == "low" ? "hare" : tenk == "medium" ? "brain" : "tortoise") }
+        }
+        .task { await c.hent() }
+        .onChange(of: fase) { _, f in if f == .active { Task { await c.hent() } } }
+    }
+    private var felt: some View {
+        HStack(alignment: .bottom, spacing: 10) {
+            TextField("Skriv en melding", text: $c.utkast, axis: .vertical).lineLimit(1...7).focused($skriver)
+                .padding(.horizontal, 14).padding(.vertical, 10).background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 20))
+            if c.status != nil {
+                Button { Task { await c.stopp() } } label: { Image(systemName: "stop.circle.fill").font(.system(size: 34)) }.accessibilityLabel("Stopp svaret")
+            } else {
+                Button { c.send(tenk: tenk) } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 34)) }.accessibilityLabel("Send")
+                    .disabled(c.utkast.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }.padding(.horizontal).padding(.vertical, 8).frame(maxWidth: 760).frame(maxWidth: .infinity).background(.bar)
+    }
+}
+
+struct Boble: View {
+    let rolle: String; let tekst: String; let avbrutt: Bool
+    var body: some View {
+        if rolle == "user" {
+            Text(tekst).textSelection(.enabled).padding(.horizontal, 14).padding(.vertical, 10).background(.tint.opacity(0.16), in: .rect(cornerRadius: 18))
+                .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 40)
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(Del.del(tekst).enumerated()), id: \.offset) { _, d in
+                    if d.kode { Kodeblokk(tekst: d.tekst) } else { Text(Del.markdown(d.tekst)).textSelection(.enabled) }
+                }
+                if avbrutt { Text("Svaret ble avbrutt.").font(.caption).foregroundStyle(.secondary) }
+            }.contextMenu { Button("Kopier svaret", systemImage: "doc.on.doc") { kopier(tekst) } }
+        }
+    }
+}
+
+struct Kodeblokk: View {
+    let tekst: String
+    var body: some View {
+        ScrollView(.horizontal) { Text(tekst).font(.callout.monospaced()).textSelection(.enabled).padding(12).padding(.trailing, 36) }
+            .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 10))
+            .overlay(alignment: .topTrailing) { Button { kopier(tekst) } label: { Image(systemName: "doc.on.doc").padding(10) }.accessibilityLabel("Kopier koden") }
+    }
+}
+
+struct Del: Equatable {
+    let kode: Bool; let tekst: String
+    /// Deler svaret i vanlig tekst og kodeblokker. En blokk som ikke er lukket ennå, vises som kode.
+    static func del(_ s: String) -> [Del] {
+        var ut: [Del] = [], buf: [Substring] = [], iKode = false
+        func tom() {
+            let t = buf.joined(separator: "\n"); buf = []
+            let r = iKode ? t : t.trimmingCharacters(in: .newlines)
+            if !r.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { ut.append(Del(kode: iKode, tekst: r)) }
+        }
+        for l in s.split(separator: "\n", omittingEmptySubsequences: false) {
+            if l.drop(while: { $0 == " " }).hasPrefix("```") { tom(); iKode.toggle() } else { buf.append(l) }
+        }
+        tom(); return ut
+    }
+    static func markdown(_ s: String) -> AttributedString {
+        let linjer = s.split(separator: "\n", omittingEmptySubsequences: false).map { l -> String in
+            let t = l.drop(while: { $0 == "#" })
+            if t.count < l.count, t.first == " " { return "**" + t.dropFirst().replacingOccurrences(of: "**", with: "") + "**" }
+            let inn = l.prefix(while: { $0 == " " }), r = l.dropFirst(inn.count)
+            if r.hasPrefix("- ") || r.hasPrefix("* ") { return inn + "•  " + r.dropFirst(2) }
+            return String(l)
+        }.joined(separator: "\n")
+        return (try? AttributedString(markdown: linjer, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+    }
+}

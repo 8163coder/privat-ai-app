@@ -1,0 +1,14 @@
+name: TestFlight-status
+on: {workflow_dispatch: }
+permissions: {contents: read}
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          BUNDLE_ID: com.elm-as.privatai
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: python3 -m venv v && v/bin/pip install -q pyjwt cryptography && v/bin/python .github/scripts/status.py
