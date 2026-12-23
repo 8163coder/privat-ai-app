@@ -3,6 +3,8 @@ import Security
 
 struct Samtale: Codable, Identifiable, Hashable { let id: String; var tittel: String; var endret: Double }
 struct Melding: Codable, Identifiable, Hashable { let id: Int; let rolle: String; var tekst: String; var avbrutt: Bool }
+struct Vedlegg: Identifiable, Hashable { let id = UUID(); let navn: String; var tekst = ""; var kuttet = false; var laster = true }
+struct Filtekst: Codable { let tekst: String; let kuttet: Bool }
 struct FullSamtale: Codable { let id: String; let tittel: String; let meldinger: [Melding]; let svarer: Bool }
 struct Innlogging: Codable { let token: String; let navn: String; let admin: Bool; let gjenopprettingskode: String? }
 struct Meg: Codable { let navn: String; let admin: Bool }
@@ -58,8 +60,17 @@ struct API {
         let t = (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["detail"] as? String
         return APIFeil(kode: h.statusCode, tekst: t ?? (h.statusCode >= 500 ? "Serveren er utilgjengelig akkurat nå. Prøv igjen om litt." : "Noe gikk galt (\(h.statusCode))."))
     }
+    /// Serveren gjør filen om til tekst. Selve filen lagres ikke.
+    func lesFil(_ navn: String, _ data: Data) async throws -> Filtekst {
+        var tegn = CharacterSet.alphanumerics; tegn.insert(charactersIn: "-._~")
+        var r = try foresporsel("POST", "/les-fil?navn=" + (navn.addingPercentEncoding(withAllowedCharacters: tegn) ?? "fil"), nil)
+        r.httpBody = data; r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        return try await utfor(r)
+    }
     func kall<T: Decodable>(_ metode: String, _ sti: String, _ kropp: [String: Any]? = nil, som: T.Type = T.self) async throws -> T {
-        let r = try foresporsel(metode, sti, kropp)
+        try await utfor(try foresporsel(metode, sti, kropp))
+    }
+    private func utfor<T: Decodable>(_ r: URLRequest) async throws -> T {
         do {
             let (d, s) = try await API.okt.data(for: r)
             if let f = API.feil(d, s) { throw f }

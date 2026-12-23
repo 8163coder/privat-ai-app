@@ -46,6 +46,8 @@ import Observation
     var svar = ""
     var status: String?          // nil = ingenting pågår
     var utkast = ""
+    var vedlegg: [Vedlegg] = []
+    private var sendtVedlegg: [Vedlegg] = []
     var feil: String?
     var laster = false
     private var jobb: Task<Void, Never>?
@@ -63,21 +65,38 @@ import Observation
             if s.svarer { folg(fortsett: true) }
         } catch { meld(error) }
     }
-    func send(tenk: String) {
-        let tekst = utkast.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !tekst.isEmpty, jobb == nil else { return }
-        utkast = ""; feil = nil; svar = ""; status = "sender"
-        meldinger.append(Melding(id: -1, rolle: "user", tekst: tekst, avbrutt: false))
-        folg(fortsett: false, tekst: tekst, tenk: tenk)
+    var kanSende: Bool { !vedlegg.contains { $0.laster } && (!vedlegg.isEmpty || !utkast.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+    func leggVed(_ urler: [URL]) async {
+        for u in urler {
+            guard vedlegg.count < 5 else { feil = "Du kan legge ved fem filer om gangen."; return }
+            let v = Vedlegg(navn: String(u.lastPathComponent.prefix(120))); vedlegg.append(v)
+            do {
+                let d = try await Task.detached { () throws -> Data in
+                    let apen = u.startAccessingSecurityScopedResource(); defer { if apen { u.stopAccessingSecurityScopedResource() } }
+                    if let n = try u.resourceValues(forKeys: [.fileSizeKey]).fileSize, n > 15_000_000 { throw APIFeil(kode: 413, tekst: "Filen er for stor. Grensen er 15 MB.") }
+                    return try Data(contentsOf: u)
+                }.value
+                let t = try await self.t.api.lesFil(v.navn, d)
+                if let i = vedlegg.firstIndex(where: { $0.id == v.id }) { vedlegg[i].tekst = t.tekst; vedlegg[i].kuttet = t.kuttet; vedlegg[i].laster = false }
+            } catch { vedlegg.removeAll { $0.id == v.id }; meld(error) }
+        }
     }
-    private func folg(fortsett: Bool, tekst: String = "", tenk: String = "low") {
+    func send(tenk: String, modell: String = "auto") {
+        guard kanSende, jobb == nil else { return }
+        let skrevet = utkast.trimmingCharacters(in: .whitespacesAndNewlines), tekst = skrevet.isEmpty ? "Oppsummer det viktigste i filen." : skrevet
+        sendtVedlegg = vedlegg; vedlegg = []
+        utkast = ""; feil = nil; svar = ""; status = "sender"
+        meldinger.append(Melding(id: -1, rolle: "user", tekst: tekst + sendtVedlegg.map { "\u{1e}\($0.navn)\n\($0.tekst)" }.joined(), avbrutt: false))
+        folg(fortsett: false, tekst: tekst, tenk: tenk, modell: modell)
+    }
+    private func folg(fortsett: Bool, tekst: String = "", tenk: String = "low", modell: String = "auto") {
         status = status ?? "tenker"
         jobb = Task { [weak self] in
-            await self?.kjor(fortsett: fortsett, tekst: tekst, tenk: tenk)
+            await self?.kjor(fortsett: fortsett, tekst: tekst, tenk: tenk, modell: modell)
             self?.jobb = nil; self?.status = nil
         }
     }
-    private func kjor(fortsett: Bool, tekst: String, tenk: String) async {
+    private func kjor(fortsett: Bool, tekst: String, tenk: String, modell: String) async {
         var fortsett = fortsett, mottatt = fortsett, forsok = 0
         if id == nil {
             do { let s: Samtale = try await t.api.kall("POST", "/samtaler"); id = s.id }
@@ -87,7 +106,7 @@ import Observation
         while true {
             do {
                 if fortsett { svar = "" }   // strømmen starter forfra med hele teksten
-                let s = fortsett ? t.api.strom("GET", "/samtaler/\(id)/strom") : t.api.strom("POST", "/samtaler/\(id)/meldinger", ["tekst": tekst, "tenk": tenk])
+                let s = fortsett ? t.api.strom("GET", "/samtaler/\(id)/strom") : t.api.strom("POST", "/samtaler/\(id)/meldinger", ["tekst": tekst, "tenk": tenk, "modell": modell, "filer": sendtVedlegg.map { ["navn": $0.navn, "tekst": $0.tekst] }])
                 for try await h in s {
                     mottatt = true; forsok = 0
                     switch h {
@@ -120,6 +139,7 @@ import Observation
     private func angre(_ tekst: String) {
         if meldinger.last?.id == -1 { meldinger.removeLast() }
         if utkast.isEmpty { utkast = tekst }
+        vedlegg = sendtVedlegg + vedlegg
     }
     private func meld(_ e: Error) {
         if e is CancellationError { return }

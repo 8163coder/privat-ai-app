@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum Valg: Hashable { case ny(UUID), samtale(Samtale) }
 
@@ -59,6 +60,8 @@ struct ChatView: View {
     @Environment(\.scenePhase) private var fase
     @State private var c: Chat
     @AppStorage("tenk") private var tenk = "low"
+    @AppStorage("modell") private var modell = "skriving"
+    @State private var velger = false
     @FocusState private var skriver: Bool
     init(_ t: Tilstand, _ s: Samtale?) { _c = State(initialValue: Chat(t, s)) }
     private var statustekst: String? {
@@ -85,22 +88,40 @@ struct ChatView: View {
         #endif
         .toolbar {
             Menu {
+                Picker("Modell", selection: $modell) { Text("Skriving og filer").tag("skriving"); Text("Koding").tag("koding") }
                 Picker("Tenking", selection: $tenk) { Text("Rask").tag("low"); Text("Vanlig").tag("medium"); Text("Grundig (tregere)").tag("high") }
-            } label: { Label("Tenking", systemImage: tenk == "low" ? "hare" : tenk == "medium" ? "brain" : "tortoise") }
+            } label: { Label("Modell og tenking", systemImage: tenk == "low" ? "hare" : tenk == "medium" ? "brain" : "tortoise") }
         }
         .task { await c.hent() }
+        .fileImporter(isPresented: $velger, allowedContentTypes: [.item], allowsMultipleSelection: true) { r in
+            switch r { case .success(let u): Task { await c.leggVed(u) }; case .failure(let e): c.feil = e.localizedDescription }
+        }
         .onChange(of: fase) { _, f in if f == .active { Task { await c.hent() } } }
     }
     private var felt: some View {
+        VStack(alignment: .leading, spacing: 8) {
+        if !c.vedlegg.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack { ForEach(c.vedlegg) { v in
+                    HStack(spacing: 6) {
+                        if v.laster { ProgressView().controlSize(.small) } else { Image(systemName: "doc.text") }
+                        Text(v.navn + (v.kuttet ? " (bare starten)" : "")).lineLimit(1)
+                        Button { c.vedlegg.removeAll { $0.id == v.id } } label: { Image(systemName: "xmark") }.accessibilityLabel("Fjern \(v.navn)")
+                    }.font(.callout).padding(.horizontal, 10).padding(.vertical, 6).background(.quaternary.opacity(0.6), in: .capsule)
+                } }
+            }
+        }
         HStack(alignment: .bottom, spacing: 10) {
+            Button { velger = true } label: { Image(systemName: "plus.circle.fill").font(.system(size: 34)).symbolRenderingMode(.hierarchical) }.accessibilityLabel("Legg ved fil")
             TextField("Skriv en melding", text: $c.utkast, axis: .vertical).lineLimit(1...7).focused($skriver)
                 .padding(.horizontal, 14).padding(.vertical, 10).background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 20))
             if c.status != nil {
                 Button { Task { await c.stopp() } } label: { Image(systemName: "stop.circle.fill").font(.system(size: 34)) }.accessibilityLabel("Stopp svaret")
             } else {
-                Button { c.send(tenk: tenk) } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 34)) }.accessibilityLabel("Send")
-                    .disabled(c.utkast.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button { c.send(tenk: tenk, modell: modell) } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 34)) }.accessibilityLabel("Send")
+                    .disabled(!c.kanSende)
             }
+        }
         }.padding(.horizontal).padding(.vertical, 8).frame(maxWidth: 760).frame(maxWidth: .infinity).background(.bar)
     }
 }
@@ -109,7 +130,11 @@ struct Boble: View {
     let rolle: String; let tekst: String; let avbrutt: Bool
     var body: some View {
         if rolle == "user" {
-            Text(tekst).textSelection(.enabled).padding(.horizontal, 14).padding(.vertical, 10).background(.tint.opacity(0.16), in: .rect(cornerRadius: 18))
+            let deler = tekst.components(separatedBy: "\u{1e}")
+            VStack(alignment: .leading, spacing: 6) {
+                Text(deler[0]).textSelection(.enabled)
+                ForEach(Array(deler.dropFirst().enumerated()), id: \.offset) { _, f in Label(String(f.prefix { $0 != "\n" }), systemImage: "doc.text").font(.callout).foregroundStyle(.secondary) }
+            }.padding(.horizontal, 14).padding(.vertical, 10).background(.tint.opacity(0.16), in: .rect(cornerRadius: 18))
                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 40)
         } else {
             VStack(alignment: .leading, spacing: 10) {

@@ -1,6 +1,6 @@
 # Bygger appen, starter den i simulator og tar skjermbilde. Trenger ingen Apple-nøkkel.
 name: Simulator
-on: {workflow_dispatch: {inputs: {maskin: {default: macos-26}}}}
+on: {workflow_dispatch: {inputs: {maskin: {default: macos-26-intel}}}}
 permissions: {contents: read}
 jobs:
   test:
@@ -9,11 +9,13 @@ jobs:
     defaults: {run: {working-directory: app}}
     steps:
       - uses: actions/checkout@v4
-      - run: brew install -q xcodegen && xcodegen generate && xcodebuild -version
+      - run: |
+          curl -sSfL -o $RUNNER_TEMP/x.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip && echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  '$RUNNER_TEMP/x.zip | shasum -a 256 -c && unzip -q $RUNNER_TEMP/x.zip -d $RUNNER_TEMP
+          $RUNNER_TEMP/xcodegen/bin/xcodegen generate && xcodebuild -version
       - run: |
           set -o pipefail
           ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;print([d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v if d['name'].startswith('iPhone')][-1])")
-          xcodebuild -project PrivatAI.xcodeproj -scheme PrivatAI -destination "id=$ID" -derivedDataPath dd CODE_SIGNING_ALLOWED=NO build | tail -40
+          xcodebuild -project PrivatAI.xcodeproj -scheme PrivatAI -destination "id=$ID" -derivedDataPath dd CODE_SIGNING_ALLOWED=NO build | tee bygg.txt | grep -E "error|warning: unre|BUILD" || { tail -40 bygg.txt; exit 1; }
           xcrun simctl bootstatus "$ID" -b
           xcrun simctl install "$ID" dd/Build/Products/Debug-iphonesimulator/PrivatAI.app
           xcrun simctl launch "$ID" com.elm-as.privatai; sleep 10
