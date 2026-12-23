@@ -18,7 +18,7 @@ struct APIFeil: LocalizedError, Equatable {
     var errorDescription: String? { tekst }
     static let nett = APIFeil(kode: 0, tekst: "Får ikke kontakt med serveren. Sjekk nettet og prøv igjen.")
 }
-enum Hendelse: Equatable { case status(String), tekst(String), slutt(status: String, feil: String?) }
+enum Hendelse: Equatable { case status(String), info(String), tekst(String), slutt(status: String, feil: String?) }
 
 /// Token ligger bare i nøkkelringen på denne enheten, og følger ikke med i sikkerhetskopier.
 enum Nokkelring {
@@ -107,6 +107,7 @@ struct API {
         let v = try? JSONSerialization.jsonObject(with: d, options: .fragmentsAllowed)
         switch navn {
         case "status": return (v as? String).map(Hendelse.status)
+        case "info": return (v as? String).map(Hendelse.info)
         case "tekst": return (v as? String).map(Hendelse.tekst)
         case "slutt": guard let o = v as? [String: Any], let s = o["status"] as? String else { return nil }; return .slutt(status: s, feil: o["feil"] as? String)
         default: return nil

@@ -49,6 +49,7 @@ import Observation
     var vedlegg: [Vedlegg] = []
     private var sendtVedlegg: [Vedlegg] = []
     var feil: String?
+    var info: String?            // hvilken modell som svarer når skjermkortet er delt
     var laster = false
     private var jobb: Task<Void, Never>?
     private let t: Tilstand
@@ -85,7 +86,7 @@ import Observation
         guard kanSende, jobb == nil else { return }
         let skrevet = utkast.trimmingCharacters(in: .whitespacesAndNewlines), tekst = skrevet.isEmpty ? "Oppsummer det viktigste i filen." : skrevet
         sendtVedlegg = vedlegg; vedlegg = []
-        utkast = ""; feil = nil; svar = ""; status = "sender"
+        utkast = ""; feil = nil; info = nil; svar = ""; status = "sender"
         meldinger.append(Melding(id: -1, rolle: "user", tekst: tekst + sendtVedlegg.map { "\u{1e}\($0.navn)\n\($0.tekst)" }.joined(), avbrutt: false))
         folg(fortsett: false, tekst: tekst, tenk: tenk, modell: modell)
     }
@@ -111,6 +112,7 @@ import Observation
                     mottatt = true; forsok = 0
                     switch h {
                     case .status(let x): status = x
+                    case .info(let x): info = x
                     case .tekst(let x): svar += x; status = "skriver"
                     case .slutt(_, let f): feil = f
                     }

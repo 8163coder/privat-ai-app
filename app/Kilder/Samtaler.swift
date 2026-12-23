@@ -65,12 +65,13 @@ struct ChatView: View {
     @FocusState private var skriver: Bool
     init(_ t: Tilstand, _ s: Samtale?) { _c = State(initialValue: Chat(t, s)) }
     private var statustekst: String? {
-        switch c.status { case nil, "skriver": nil; case "ko": "Venter i kø …"; case "sender": "Sender …"; case "laster": "Gjør klar modellen …"; default: "Tenker …" }
+        switch c.status { case nil, "skriver": nil; case "ko": "Venter i kø …"; case "sender": "Sender …"; case "opptatt": "Skjermkortet er opptatt. Du er neste i køen …"; case "laster": "Gjør klar modellen …"; default: "Tenker …" }
     }
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
                 ForEach(Array(c.meldinger.enumerated()), id: \.offset) { _, m in Boble(rolle: m.rolle, tekst: m.tekst, avbrutt: m.avbrutt) }
+                if let i = c.info { Text(i).font(.caption).foregroundStyle(.secondary) }
                 if !c.svar.isEmpty { Boble(rolle: "assistant", tekst: c.svar, avbrutt: false) }
                 if let s = statustekst { HStack(spacing: 8) { ProgressView(); Text(s).foregroundStyle(.secondary) } }
                 if let f = c.feil { Label(f, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.red) }
