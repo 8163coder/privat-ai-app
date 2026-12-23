@@ -65,7 +65,7 @@ struct ChatView: View {
     @FocusState private var skriver: Bool
     init(_ t: Tilstand, _ s: Samtale?) { _c = State(initialValue: Chat(t, s)) }
     private var statustekst: String? {
-        switch c.status { case nil, "skriver": nil; case "ko": "Venter i kø …"; case "sender": "Sender …"; default: "Tenker …" }
+        switch c.status { case nil, "skriver": nil; case "ko": "Venter i kø …"; case "sender": "Sender …"; case "laster": "Gjør klar modellen …"; default: "Tenker …" }
     }
     var body: some View {
         ScrollView {
