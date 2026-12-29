@@ -6,6 +6,7 @@ import Observation
     var meg: Meg?
     var innlogget: Bool
     var samtaler: [Samtale] = []
+    var oppgaver: [Oppgave] = []
     var nyKode: String?          // gjenopprettingskoden vises én gang
     var feil: String?
 
@@ -13,11 +14,11 @@ import Observation
 
     func tatt(_ i: Innlogging) {
         guard Nokkelring.lagre(i.token) else { feil = "Innloggingen kunne ikke lagres på telefonen."; return }
-        api.token = i.token; meg = Meg(navn: i.navn, admin: i.admin); nyKode = i.gjenopprettingskode; samtaler = []; innlogget = true
+        api.token = i.token; meg = Meg(navn: i.navn, admin: i.admin); nyKode = i.gjenopprettingskode; samtaler = []; oppgaver = []; innlogget = true
     }
     func loggUt(server: Bool = true) async {
         if server { _ = try? await api.kall("POST", "/ut", som: Tomt.self) }
-        Nokkelring.lagre(nil); api.token = nil; meg = nil; samtaler = []; nyKode = nil; innlogget = false
+        Nokkelring.lagre(nil); api.token = nil; meg = nil; samtaler = []; oppgaver = []; nyKode = nil; innlogget = false
     }
     /// Viser feil til brukeren. 401 betyr at økten er borte, og da logges enheten ut.
     func vis(_ e: Error) {
@@ -30,6 +31,13 @@ import Observation
             meg = try await api.kall("GET", "/meg")
             samtaler = try await api.kall("GET", "/samtaler")
         } catch { vis(error) }
+    }
+    func oppdaterOppgaver() async {
+        guard meg?.admin == true else { return }
+        do { oppgaver = try await api.kall("GET", "/oppgaver") } catch { vis(error) }
+    }
+    func slett(_ o: Oppgave) async {
+        do { _ = try await api.kall("DELETE", "/oppgaver/\(o.id)", som: Tomt.self); oppgaver.removeAll { $0.id == o.id } } catch { vis(error) }
     }
     func slett(_ s: Samtale) async {
         do { _ = try await api.kall("DELETE", "/samtaler/\(s.id)", som: Tomt.self); samtaler.removeAll { $0.id == s.id } } catch { vis(error) }

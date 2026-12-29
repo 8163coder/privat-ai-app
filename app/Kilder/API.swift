@@ -67,6 +67,35 @@ struct API {
         r.httpBody = data; r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         return try await utfor(r)
     }
+    private func sjekk(_ d: Data, _ s: URLResponse) throws { if let f = API.feil(d, s) { throw f } }
+    /// Filer til AI-maskinen sendes rått fra disk, så store filer ikke fyller minnet.
+    func sendFil(_ oppgave: String, _ u: URL) async throws {
+        let apen = u.startAccessingSecurityScopedResource(); defer { if apen { u.stopAccessingSecurityScopedResource() } }
+        let n = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        if n > 95_000_000 { throw APIFeil(kode: 413, tekst: "\(u.lastPathComponent) er for stor. Grensen er 95 MB.") }
+        var tegn = CharacterSet.alphanumerics; tegn.insert(charactersIn: "-._~")
+        var r = try foresporsel("POST", "/oppgaver/\(oppgave)/filer?navn=" + (String(u.lastPathComponent.prefix(120)).addingPercentEncoding(withAllowedCharacters: tegn) ?? "fil"), nil)
+        r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type"); r.timeoutInterval = 600
+        do { let (d, s) = try await API.okt.upload(for: r, fromFile: u); try sjekk(d, s) } catch let f as APIFeil { throw f } catch is CancellationError { throw CancellationError() } catch { throw APIFeil.nett }
+    }
+    func hentFil(_ oppgave: String, _ fil: String) async throws -> Data {
+        do { let (d, s) = try await API.okt.data(for: try foresporsel("GET", "/oppgaver/\(oppgave)/filer/\(fil)", nil)); try sjekk(d, s); return d } catch let f as APIFeil { throw f } catch is CancellationError { throw CancellationError() } catch { throw APIFeil.nett }
+    }
+    /// Hendelsene fra en oppgave, én JSON per linje. Slutter når oppgaven er ferdig.
+    func raa(_ sti: String) -> AsyncThrowingStream<[String: Any], Error> {
+        AsyncThrowingStream { k in
+            let o = Task {
+                do {
+                    let (b, s) = try await API.okt.bytes(for: try foresporsel("GET", sti, nil))
+                    if let h = s as? HTTPURLResponse, !(200..<300).contains(h.statusCode) { var d = Data(); for try await x in b { d.append(x); if d.count > 20_000 { break } }; throw API.feil(d, s) ?? .nett }
+                    for try await l in b.lines where l.hasPrefix("data: ") { if let d = try? JSONSerialization.jsonObject(with: Data(l.dropFirst(6).utf8)) as? [String: Any] { k.yield(d) } }
+                    k.finish()
+                } catch let f as APIFeil { k.finish(throwing: f) }
+                catch { k.finish(throwing: Task.isCancelled ? CancellationError() : APIFeil.nett) }
+            }
+            k.onTermination = { _ in o.cancel() }
+        }
+    }
     func kall<T: Decodable>(_ metode: String, _ sti: String, _ kropp: [String: Any]? = nil, som: T.Type = T.self) async throws -> T {
         try await utfor(try foresporsel(metode, sti, kropp))
     }

@@ -1,20 +1,31 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum Valg: Hashable { case ny(UUID), samtale(Samtale) }
+enum Valg: Hashable { case ny(UUID), samtale(Samtale), nyOppgave(UUID, Bool), oppgave(String) }
 
 struct Hoved: View {
     @Environment(Tilstand.self) private var t
     @State private var valgt: Valg?
     @State private var sok = ""
     @State private var innst = false
+    @AppStorage("side") private var side = "samtaler"
+    @State private var slettes: Oppgave?
+    @State private var apnet: Oppgave?
+    private var visning: String { t.meg?.admin == true ? side : "samtaler" }
+    private var oppgaveliste: [Oppgave] { t.oppgaver.filter { $0.prosjekt == (visning == "kode") } }
     @State private var endres: Samtale?
     @State private var nyTittel = ""
     private var treff: [Samtale] { sok.isEmpty ? t.samtaler : t.samtaler.filter { $0.tittel.localizedCaseInsensitiveContains(sok) } }
     var body: some View {
         NavigationSplitView {
             List(selection: $valgt) {
-                ForEach(treff) { s in
+                if t.meg?.admin == true { Picker("Visning", selection: $side) { Text("Samtaler").tag("samtaler"); Text("Kode").tag("kode"); Text("Oppgaver").tag("oppgaver") }.pickerStyle(.segmented).listRowSeparator(.hidden).selectionDisabled() }
+                if visning != "samtaler" {
+                    ForEach(oppgaveliste) { o in
+                        NavigationLink(value: Valg.oppgave(o.id)) { VStack(alignment: .leading, spacing: 3) { Text(o.tekst).lineLimit(2); Text(o.statustekst + (o.nett ? " · nett" : "")).font(.caption).foregroundStyle(o.aktiv ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary)) } }
+                            .swipeActions { Button("Slett", systemImage: "trash") { slettes = o }.tint(.red) }
+                    }
+                } else { ForEach(treff) { s in
                     NavigationLink(value: Valg.samtale(s)) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(s.tittel).lineLimit(1)
@@ -26,23 +37,29 @@ struct Hoved: View {
                         Button("Gi nytt navn", systemImage: "pencil") { nyTittel = s.tittel; endres = s }
                         Button("Slett", systemImage: "trash", role: .destructive) { slett(s) }
                     }
-                }
+                } }
             }
-            .overlay { if t.samtaler.isEmpty { ContentUnavailableView("Ingen samtaler ennå", systemImage: "bubble.left", description: Text("Trykk på blyanten for å starte.")) } }
-            .navigationTitle("Samtaler").searchable(text: $sok, prompt: "Søk i titler")
-            .refreshable { await t.oppdater() }
+            .confirmationDialog(slettes?.prosjekt == true ? "Slette prosjektet?" : "Slette oppgaven?", isPresented: Binding { slettes != nil } set: { if !$0 { slettes = nil } }, titleVisibility: .visible, presenting: slettes) { o in
+                Button("Slett for alltid", role: .destructive) { if valgt == .oppgave(o.id) { valgt = nil }; Task { await t.slett(o) } }
+            } message: { o in Text(o.prosjekt ? "All koden, samtalen og filene blir borte." : "Loggen og filene blir borte.") }
+            .overlay { if visning != "samtaler" { if oppgaveliste.isEmpty { ContentUnavailableView(visning == "kode" ? "Ingen prosjekter ennå" : "Ingen oppgaver ennå", systemImage: visning == "kode" ? "chevron.left.forwardslash.chevron.right" : "checklist", description: Text("Trykk på blyanten for å starte.")).allowsHitTesting(false) } } else if t.samtaler.isEmpty { ContentUnavailableView("Ingen samtaler ennå", systemImage: "bubble.left", description: Text("Trykk på blyanten for å starte.")) } }
+            .navigationTitle(visning == "kode" ? "Kode" : visning == "oppgaver" ? "Oppgaver" : "Samtaler").searchable(text: $sok, prompt: "Søk i titler")
+            .refreshable { await t.oppdater(); await t.oppdaterOppgaver() }
+            .onChange(of: visning) { Task { await t.oppdaterOppgaver() } }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Innstillinger", systemImage: "gearshape") { innst = true } }
-                ToolbarItem(placement: .primaryAction) { Button("Ny samtale", systemImage: "square.and.pencil") { valgt = .ny(UUID()) } }
+                ToolbarItem(placement: .primaryAction) { Button(visning == "kode" ? "Nytt prosjekt" : visning == "oppgaver" ? "Ny oppgave" : "Ny samtale", systemImage: "square.and.pencil") { valgt = visning == "samtaler" ? .ny(UUID()) : .nyOppgave(UUID(), visning == "kode") } }
             }
         } detail: {
             switch valgt {
             case .ny(let u): ChatView(t, nil).id(u)
             case .samtale(let s): ChatView(t, s).id(s.id)
+            case .nyOppgave(let u, let p): NyOppgaveView(prosjekt: p) { o in apnet = o; valgt = .oppgave(o.id) }.id(u)
+            case .oppgave(let id): if let o = t.oppgaver.first(where: { $0.id == id }) ?? (apnet?.id == id ? apnet : nil) { OppdragView(t, o).id(id) }
             case nil: ContentUnavailableView("Velg en samtale", systemImage: "bubble.left.and.bubble.right")
             }
         }
-        .task { await t.oppdater() }
+        .task { await t.oppdater(); await t.oppdaterOppgaver() }
         .sheet(isPresented: $innst) { Innstillinger() }
         .alert("Nytt navn", isPresented: Binding { endres != nil } set: { if !$0 { endres = nil } }) {
             TextField("Navn", text: $nyTittel)
