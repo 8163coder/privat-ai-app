@@ -264,7 +264,7 @@ struct Boks<Innhold: View>: View {
         VStack(alignment: .leading, spacing: 8) { innhold }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
             .overlay { RoundedRectangle(cornerRadius: 7).stroke(ramme) }
             .overlay(alignment: .topLeading) { tittel.lineLimit(1).padding(.horizontal, 6).background(Omp.bunn).padding(.horizontal, 10).alignmentGuide(.top) { $0.height / 2 } }
-            .overlay(alignment: .bottomLeading) { if let fot { fot.font(.caption).padding(.horizontal, 6).background(Omp.bunn).padding(.horizontal, 10).alignmentGuide(.bottom) { $0.height / 2 } } }
+            .overlay(alignment: .bottomLeading) { (fot ?? Text("")).font(.caption).padding(.horizontal, fot == nil ? 0 : 6).background(Omp.bunn).padding(.horizontal, 10).alignmentGuide(.bottom) { $0.height / 2 } }
             .padding(.vertical, 6)
     }
 }
@@ -282,11 +282,11 @@ struct Statuslinje: View {
                 }
             }
             HStack(spacing: 8) {
-                Text("π").foregroundStyle(Omp.svak); Text("◒ Muse Glimmer" + (s?.tenk.map { " · " + $0 } ?? "")).foregroundStyle(Omp.lilla).lineLimit(1)
+                Text("π").foregroundStyle(Omp.svak); Text("◒ Muse Glimmer").foregroundStyle(Omp.lilla).fixedSize()
                 if s?.plan == true { Text("plan").foregroundStyle(Omp.gul) }
-                Rectangle().fill(Omp.strek).frame(height: 1)
+                Rectangle().fill(Omp.strek).frame(minWidth: 0).frame(height: 1)
                 if let f = s?.fart { Text("\(Int(f)) tok/s").foregroundStyle(Omp.svak).fixedSize() }
-                Text("\(p, specifier: "%.1f") %").foregroundStyle(p > 75 ? Omp.gul : Omp.lilla).fixedSize().accessibilityLabel("Samtalen er \(Int(p)) prosent full")
+                Text(String(format: "%.1f", p).replacingOccurrences(of: ".", with: ",") + " %").foregroundStyle(p > 75 ? Omp.gul : Omp.lilla).fixedSize().accessibilityLabel("Samtalen er \(Int(p)) prosent full")
             }
         }.font(.caption.monospaced())
     }
@@ -298,7 +298,7 @@ struct HendView: View {
     private var mer: Bool { h.x.split(separator: "\n", omittingEmptySubsequences: false).count > 12 }
     private var visMer: some View { Button(apen ? "Vis mindre" : "Vis alt") { apen.toggle() }.foregroundStyle(Omp.svak).buttonStyle(.plain).frame(minHeight: 30) }
     private var diff: Text {
-        linjer(12).split(separator: "\n", omittingEmptySubsequences: false).reduce(Text("")) { a, l in Text("\(a)\(Text(l + "\n").foregroundStyle(l.hasPrefix("+") ? Omp.gronn : l.hasPrefix("-") ? Omp.rod : Omp.tekst))") }
+        linjer(12).split(separator: "\n", omittingEmptySubsequences: false).enumerated().reduce(Text("")) { a, e in let l = e.element; return Text("\(a)\(Text((e.offset == 0 ? "" : "\n") + l).foregroundStyle(l.hasPrefix("+") ? Omp.gronn : l.hasPrefix("-") ? Omp.rod : Omp.tekst))") }
     }
     var body: some View {
         switch h.t {
@@ -322,7 +322,7 @@ struct HendView: View {
             }
         case "ut":
             let feilet = (h.kode ?? 0) != 0, sek = String(format: "%.1f", h.sek ?? 0).replacingOccurrences(of: ".", with: ",")
-            Boks(tittel: Text("Output"), ramme: feilet ? Omp.rod : Omp.strek, fot: Text(h.kode == nil ? (siste ? "kjører …" : "avbrutt") : "⏱ \(sek) s" + (h.tid == true ? " · tidsgrense" : feilet ? " · ✘ \(h.kode ?? 0)" : "")).foregroundStyle(feilet ? Omp.rod : Omp.svak)) {
+            Boks(tittel: Text("Output"), ramme: feilet ? Omp.rod : Omp.strek, fot: Text(h.kode == nil ? (siste ? "kjører …" : "avbrutt") : "⏱\u{FE0E} \(sek) s" + (h.tid == true ? " · tidsgrense" : feilet ? " · ✘ \(h.kode ?? 0)" : "")).foregroundStyle(feilet ? Omp.rod : Omp.svak)) {
                 if h.x.isEmpty { Text("(ingen utskrift)").foregroundStyle(Omp.svak) } else { Text(linjer(12, slutt: true)).foregroundStyle(Omp.tanke).textSelection(.enabled); if mer { visMer } }
             }
         case "fil":
@@ -332,7 +332,7 @@ struct HendView: View {
         case "svar":
             VStack(alignment: .leading, spacing: 8) {
                 Boble(rolle: "assistant", tekst: h.x, avbrutt: false)
-                if let s = h.sek { Text("⏱ " + (s < 60 ? "\(Int(s)) s" : "\(Int(s) / 60) min \(Int(s) % 60) s")).font(.caption.monospaced()).foregroundStyle(Omp.svak) }
+                if let s = h.sek { Text("⏱\u{FE0E} " + (s < 60 ? "\(Int(s)) s" : "\(Int(s) / 60) min \(Int(s) % 60) s")).font(.caption.monospaced()).foregroundStyle(Omp.svak) }
                 if let b = h.bevis, !b.isEmpty { Text(b).foregroundStyle(Omp.svak) }
             }
         default: Text(h.x).foregroundStyle(Omp.svak)
