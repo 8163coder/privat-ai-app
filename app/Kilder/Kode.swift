@@ -14,7 +14,8 @@ struct Oppgave: Codable, Identifiable, Hashable {
 }
 struct Hend: Codable, Equatable {
     var t = ""; var x = ""; var kode: Int?; var sek: Double?; var tid: Bool?; var sti: String?; var bevis: String?
-    var om: String?; var endret: Bool?; var feil: String?; var plan: [Fase]?; var sid: String?; var metode: String?; var valg: [Valgt]?; var besvart: String?
+    var om: String?; var endret: Bool?; var feil: String?; var plan: [Fase]?; var sid: String?; var metode: String?; var valg: [Valgt]?; var besvart: String?; var v: String?; var mal: String?; var ok: Bool?; var stat: Stat?
+    struct Stat: Codable, Equatable { var brukt: Int?; var vindu: Int?; var fart: Double?; var tenk: String?; var plan: Bool? }
     struct Fase: Codable, Equatable { let navn: String; let steg: [Steg] }
     struct Steg: Codable, Equatable { let x: String; let s: String }
     struct Valgt: Codable, Equatable { let x: String; let om: String }
@@ -26,13 +27,21 @@ struct NyId: Codable { let id: String }
 struct SiSvar: Codable { let startet: Bool? }
 
 @MainActor @Observable final class Oppdrag {
+    var stat: Hend.Stat?; var sistNytt = Date.now
     var o: Oppgave; var hend: [Hend] = []; var filer: [Oppgavefil] = []; var feil: String?; var utkast = ""; var vedlegg: [URL] = []; var sender = false; var bilder: [String: Data] = [:]
     private var jobb: Task<Void, Never>?
     private let t: Tilstand
     init(_ t: Tilstand, _ o: Oppgave) { self.t = t; self.o = o }
     var ro: Bool { o.prosjekt && ["ferdig", "stoppet", "feil"].contains(o.status) }
 
-    func start() { guard jobb == nil else { return }; jobb = Task { [weak self] in await self?.folg(); self?.jobb = nil } }
+    #if DEBUG
+    var prove = false
+    #endif
+    func start() {
+        #if DEBUG
+        if prove { return }
+        #endif
+        guard jobb == nil else { return }; jobb = Task { [weak self] in await self?.folg(); self?.jobb = nil } }
     func lukk() { jobb?.cancel(); jobb = nil }
     private func folg() async {
         var forsok = 0
@@ -54,11 +63,15 @@ struct SiSvar: Codable { let startet: Bool? }
     func ta(_ d: [String: Any]) {
         guard let i = d["i"] as? Int else {
             if let s = d["status"] as? String { o.status = s }
+            if let v = d["stat"] as? [String: Any], let j = try? JSONSerialization.data(withJSONObject: v) { stat = try? JSONDecoder().decode(Hend.Stat.self, from: j) }
             o.feil = d["feil"] as? String; return
         }
         guard i >= 0, i <= hend.count else { return }
         if i == hend.count { hend.append(Hend()) }
-        hend[i].x += d["d"] as? String ?? ""
+        hend[i].x += d["d"] as? String ?? ""; sistNytt = .now
+        if let v = d["v"] as? String { hend[i].v = v }
+        if let v = d["mal"] as? String { hend[i].mal = v }
+        if let v = d["ok"] as? Bool { hend[i].ok = v }
         if let v = d["t"] as? String { hend[i].t = v }
         if let v = d["kode"] as? Int { hend[i].kode = v }
         if let v = d["sek"] as? Double { hend[i].sek = v }
@@ -90,6 +103,18 @@ struct SiSvar: Codable { let startet: Bool? }
             utkast = ""
             if s.startet == true { o.status = "ko"; lukk(); start() }
         } catch { vis(error) }
+    }
+    /// Hva den gjør akkurat nå, som i statuslinjen til omp.
+    func gjor(_ naa: Date) -> String {
+        if o.status != "kjorer" { return o.statustekst }; if venter { return "Venter på svar fra deg" }
+        guard let h = hend.last else { return "Leser meldingen" }
+        switch h.t {
+        case "bruker": return "Leser meldingen"
+        case "tanke", "tekst": return naa.timeIntervalSince(sistNytt) > 1.5 ? "Skriver kode eller kommando" : h.t == "tanke" ? "Tenker" : "Svarer"
+        case "ut" where h.kode == nil: return "Kjører kommandoen"
+        case "steg" where h.ok == false: return "Jobber"
+        default: return "Leser resultatet"
+        }
     }
     var venter: Bool { o.aktiv && hend.contains { $0.t == "sporsmal" && $0.besvart == nil } }
     func svar(_ h: Hend, _ d: [String: Any]) async { do { _ = try await t.api.kall("POST", "/oppgaver/\(o.id)/svar", d.merging(["sid": h.sid ?? ""]) { a, _ in a }, som: Tomt.self) } catch { vis(error) } }
@@ -147,28 +172,44 @@ struct OppdragView: View {
     @Environment(\.scenePhase) private var fase
     @Environment(Tilstand.self) private var t
     @State private var c: Oppdrag
+    @AppStorage("tenking") private var tenking = true
     @State private var velger = false; @State private var stoppe = false; @State private var delt: Delt?
     init(_ t: Tilstand, _ o: Oppgave) { _c = State(initialValue: Oppdrag(t, o)) }
+    #if DEBUG
+    /// Oppdiktet prosjekt, så byggejobben kan ta bilde av visningen uten server.
+    init(prove t: Tilstand) {
+        let o = try! JSONDecoder().decode(Oppgave.self, from: Data(#"{"id":"prove","tekst":"Bygg en side for utgifter","nett":false,"timer":1,"status":"kjorer","prosjekt":true,"endret":0}"#.utf8)), c = Oppdrag(t, o); c.prove = true
+        c.stat = Hend.Stat(brukt: 12400, vindu: 86000, fart: 41, tenk: "high")
+        c.hend = [Hend(t: "tanke", x: "Brukeren vil ha en enkel side. Den må huske data, så jeg bruker localStorage."), Hend(t: "steg", x: "", v: "read", mal: "index.html", ok: true), Hend(t: "tekst", x: "Jeg retter summen i **index.html**."),
+            Hend(t: "fil", x: " 12 const L = hent();\n-13 let sum = L.map(x => x.belop);\n+13 let sum = L.map(x => Number(x.belop));", sti: "index.html", endret: true),
+            Hend(t: "kommando", x: "python3 test.py --alle", om: "Tester siden"), Hend(t: "ut", x: "3 bestått, 1 feilet", kode: 1, sek: 1.3),
+            Hend(t: "plan", plan: [.init(navn: "Bygg", steg: [.init(x: "Lag siden", s: "completed"), .init(x: "Test siden", s: "in_progress")])]), Hend(t: "tanke", x: "Én test feiler fortsatt. Jeg ser på hvorfor summen blir feil.")]
+        _c = State(initialValue: c)
+    }
+    #endif
     struct Delt: Identifiable { let id = UUID(); let url: URL }
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
-                Boble(rolle: "user", tekst: c.o.tekst, avbrutt: false)
+                HendView(h: Hend(t: "bruker", x: c.o.tekst), siste: false)
                 let inn = c.filer.filter { $0.slag != "ut" }
                 if !inn.isEmpty { Text("Filer: " + inn.map(\.navn).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary) }
-                ForEach(Array(c.hend.enumerated()), id: \.offset) { i, h in if h.t == "sporsmal", h.besvart == nil, c.o.aktiv { SporsmalView(h: h) { d in await c.svar(h, d) } } else { HendView(h: h, siste: c.o.aktiv && i == c.hend.count - 1) } }
-                if c.o.aktiv { HStack(spacing: 8) { ProgressView(); Text(c.venter ? "Venter på deg" : c.o.statustekst).foregroundStyle(.secondary) } }
+                ForEach(Array(c.hend.enumerated()), id: \.offset) { i, h in if h.t == "tanke", !tenking { EmptyView() } else if h.t == "sporsmal", h.besvart == nil, c.o.aktiv { SporsmalView(h: h) { d in await c.svar(h, d) } } else { HendView(h: h, siste: c.o.aktiv && i == c.hend.count - 1) } }
                 if let f = c.o.feil ?? c.feil { Label(f, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.red) }
                 if !c.o.aktiv { utfiler }
             }.padding().frame(maxWidth: 760).frame(maxWidth: .infinity)
         }
+        .background(Omp.bunn).foregroundStyle(Omp.tekst).fontDesign(.monospaced).font(.footnote).environment(\.colorScheme, .dark)
         .defaultScrollAnchor(.bottom).scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) { if c.ro || c.o.aktiv && c.o.status != "rydder" { felt } }
         .navigationTitle(String(c.o.tekst.prefix { $0 != "\n" }.prefix(60)))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .toolbar { if c.o.aktiv && c.o.status != "rydder" { Button("Stopp", systemImage: "stop.circle") { stoppe = true } } }
+        .toolbar {
+            Button(tenking ? "Skjul tenkingen" : "Vis tenkingen", systemImage: tenking ? "brain.fill" : "brain") { tenking.toggle() }
+            if c.o.aktiv && c.o.status != "rydder" { Button("Stopp", systemImage: "stop.circle") { stoppe = true } }
+        }
         .confirmationDialog("Stoppe arbeidet?", isPresented: $stoppe, titleVisibility: .visible) { Button("Stopp", role: .destructive) { Task { await c.stopp() } } } message: { Text(c.o.prosjekt ? "Koden blir liggende, og du kan fortsette etterpå." : "Filer den alt har laget, blir hentet. Så nullstilles maskinen.") }
         .fileImporter(isPresented: $velger, allowedContentTypes: [.item], allowsMultipleSelection: true) { r in if case .success(let u) = r { c.vedlegg = Array((c.vedlegg + u).prefix(20)) } }
         #if os(iOS)
@@ -188,7 +229,7 @@ struct OppdragView: View {
                 ForEach(ut) { f in
                     HStack { Text(f.navn).lineLimit(1); Text(ByteCountFormatter.string(fromByteCount: Int64(f.n), countStyle: .file)).font(.caption).foregroundStyle(.secondary); Spacer(); Button("Hent", systemImage: "square.and.arrow.up") { Task { await hent(f) } }.labelStyle(.iconOnly) }
                 }
-            }.padding().overlay { RoundedRectangle(cornerRadius: 14).stroke(.tint.opacity(0.5)) }
+            }.padding().overlay { RoundedRectangle(cornerRadius: 14).stroke(Omp.strek) }
         }
     }
     private func hent(_ f: Oppgavefil) async {
@@ -200,47 +241,101 @@ struct OppdragView: View {
     }
     private var felt: some View {
         VStack(alignment: .leading, spacing: 8) {
+            Statuslinje(c: c)
             if !c.vedlegg.isEmpty { ScrollView(.horizontal, showsIndicators: false) { HStack { ForEach(c.vedlegg, id: \.self) { u in HStack(spacing: 6) { Image(systemName: "doc"); Text(u.lastPathComponent).lineLimit(1); Button { c.vedlegg.removeAll { $0 == u } } label: { Image(systemName: "xmark") }.accessibilityLabel("Fjern \(u.lastPathComponent)") }.font(.callout).padding(.horizontal, 10).padding(.vertical, 6).background(.quaternary.opacity(0.6), in: .capsule) } } } }
             HStack(alignment: .bottom, spacing: 10) {
                 if c.ro && !c.o.nett { Button { velger = true } label: { Image(systemName: "plus.circle.fill").font(.system(size: 34)).symbolRenderingMode(.hierarchical) }.accessibilityLabel("Legg ved fil") }
-                TextField(c.ro ? "Hva vil du ha gjort nå?" : "Si noe til den underveis", text: $c.utkast, axis: .vertical).lineLimit(1...7).padding(.horizontal, 14).padding(.vertical, 10).background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 20))
+                TextField(c.ro ? "Hva vil du ha gjort nå?" : "Si noe til den underveis", text: $c.utkast, axis: .vertical).lineLimit(1...7).padding(.horizontal, 14).padding(.vertical, 10).font(.body.monospaced()).background(Omp.flate, in: .rect(cornerRadius: 8)).overlay { RoundedRectangle(cornerRadius: 8).stroke(Omp.strek) }
                 Button { Task { await c.send() } } label: { if c.sender { ProgressView().frame(width: 34, height: 34) } else { Image(systemName: "arrow.up.circle.fill").font(.system(size: 34)) } }.accessibilityLabel("Send").disabled(c.sender || c.vedlegg.isEmpty && c.utkast.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-        }.padding(.horizontal).padding(.vertical, 8).frame(maxWidth: 760).frame(maxWidth: .infinity).background(.bar)
+        }.padding(.horizontal).padding(.vertical, 8).frame(maxWidth: 760).frame(maxWidth: .infinity).foregroundStyle(Omp.tekst).background(Omp.bunn).environment(\.colorScheme, .dark)
     }
 }
 
+/// Fargene omp bruker i terminalen.
+enum Omp {
+    static func f(_ h: UInt) -> Color { Color(red: Double(h >> 16) / 255, green: Double(h >> 8 & 255) / 255, blue: Double(h & 255) / 255) }
+    static let bunn = f(0x0B0D10), flate = f(0x141920), tekst = f(0xE5E5E7), svak = f(0x8D94A3), tanke = f(0x9CA3B0), strek = f(0x2A3038), blaa = f(0x00B4FF), gronn = f(0x00FF88), gul = f(0xDCBE73), lilla = f(0x9370FF), rod = f(0xFF5963)
+}
+/// Boks med tittel i rammen, som i omp.
+struct Boks<Innhold: View>: View {
+    let tittel: Text; var ramme = Omp.strek; var fot: Text?; @ViewBuilder let innhold: Innhold
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) { innhold }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            .overlay { RoundedRectangle(cornerRadius: 7).stroke(ramme) }
+            .overlay(alignment: .topLeading) { tittel.lineLimit(1).padding(.horizontal, 6).background(Omp.bunn).padding(.horizontal, 10).alignmentGuide(.top) { $0.height / 2 } }
+            .overlay(alignment: .bottomLeading) { if let fot { fot.font(.caption).padding(.horizontal, 6).background(Omp.bunn).padding(.horizontal, 10).alignmentGuide(.bottom) { $0.height / 2 } } }
+            .padding(.vertical, 6)
+    }
+}
+struct Statuslinje: View {
+    let c: Oppdrag
+    @State private var gjor = ""; @State private var siden = Date.now
+    var body: some View {
+        let s = c.stat ?? c.hend.last { $0.stat != nil }?.stat, p = s?.vindu.map { Double(s?.brukt ?? 0) / Double(max($0, 1)) * 100 } ?? 0
+        VStack(alignment: .leading, spacing: 5) {
+            if c.o.aktiv {
+                TimelineView(.periodic(from: .now, by: 0.12)) { k in
+                    let n = c.gjor(k.date), t = Int(k.date.timeIntervalSince(n == gjor ? siden : k.date))
+                    Text("\(String(Array("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")[Int(k.date.timeIntervalSinceReferenceDate / 0.12) % 10])) \(n) … \(t < 60 ? "\(max(t, 0)) s" : "\(t / 60) min \(t % 60) s")").foregroundStyle(Omp.blaa).monospacedDigit().accessibilityLabel(n)
+                        .onChange(of: n, initial: true) { _, ny in if ny != gjor { gjor = ny; siden = .now } }
+                }
+            }
+            HStack(spacing: 8) {
+                Text("π").foregroundStyle(Omp.svak); Text("◒ Muse Glimmer" + (s?.tenk.map { " · " + $0 } ?? "")).foregroundStyle(Omp.lilla).lineLimit(1)
+                if s?.plan == true { Text("plan").foregroundStyle(Omp.gul) }
+                Rectangle().fill(Omp.strek).frame(height: 1)
+                if let f = s?.fart { Text("\(Int(f)) tok/s").foregroundStyle(Omp.svak).fixedSize() }
+                Text("\(p, specifier: "%.1f") %").foregroundStyle(p > 75 ? Omp.gul : Omp.lilla).fixedSize().accessibilityLabel("Samtalen er \(Int(p)) prosent full")
+            }
+        }.font(.caption.monospaced())
+    }
+}
 struct HendView: View {
     let h: Hend; let siste: Bool
     @State private var apen = false
-    private var mono: Font { .footnote.monospaced() }
+    private func linjer(_ n: Int, slutt: Bool = false) -> String { let L = h.x.split(separator: "\n", omittingEmptySubsequences: false); return apen || L.count <= n ? h.x : (slutt ? L.suffix(n) : L.prefix(n)).joined(separator: "\n") }
+    private var mer: Bool { h.x.split(separator: "\n", omittingEmptySubsequences: false).count > 12 }
+    private var visMer: some View { Button(apen ? "Vis mindre" : "Vis alt") { apen.toggle() }.foregroundStyle(Omp.svak).buttonStyle(.plain).frame(minHeight: 30) }
+    private var diff: Text {
+        linjer(12).split(separator: "\n", omittingEmptySubsequences: false).reduce(Text("")) { a, l in Text("\(a)\(Text(l + "\n").foregroundStyle(l.hasPrefix("+") ? Omp.gronn : l.hasPrefix("-") ? Omp.rod : Omp.tekst))") }
+    }
     var body: some View {
         switch h.t {
-        case "bruker": Boble(rolle: "user", tekst: h.x, avbrutt: false)
+        case "bruker": Text(h.x).textSelection(.enabled).padding(.horizontal, 12).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading).background(Omp.flate).overlay(alignment: .leading) { Rectangle().fill(Omp.lilla).frame(width: 3) }
         case "tekst": Boble(rolle: "assistant", tekst: h.x, avbrutt: false)
-        case "tanke":
-            DisclosureGroup(siste ? "Tenker …" : "Tenkte", isExpanded: Binding { apen || siste } set: { apen = $0 }) { Text(siste ? String(h.x.suffix(1500)) : h.x).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }.font(.callout).tint(.secondary)
-        case "steg": Text(h.x + (h.feil == nil ? "" : " – gikk ikke")).font(.callout).foregroundStyle(h.feil == nil ? Color.secondary : .red)
-        case "sporsmal": Text("Spørsmål" + (h.besvart == "ja" ? " · besvart" : " · ikke besvart")).font(.callout).foregroundStyle(.secondary)
+        case "tanke": Text(h.x).italic().foregroundStyle(Omp.tanke).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+        case "steg":
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(Text(h.feil != nil ? "✘ " : h.ok == false ? "◌ " : "✓ ").foregroundStyle(h.feil != nil ? Omp.rod : h.ok == false ? Omp.blaa : Omp.gronn))\(Text(h.v.map { $0.prefix(1).uppercased() + $0.dropFirst().replacingOccurrences(of: "_", with: " ") } ?? h.x).bold()) \(Text(h.mal ?? "").foregroundStyle(Omp.gul))")
+                if let f = h.feil { Text(f).foregroundStyle(Omp.svak).padding(.leading, 16) }
+            }
+        case "sporsmal": Text("? Ask" + (h.besvart == "ja" ? " · besvart" : " · ikke besvart")).foregroundStyle(Omp.svak)
         case "plan":
             let alle = (h.plan ?? []).flatMap(\.steg)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Huskeliste · \(alle.filter { $0.s == "completed" }.count) av \(alle.count)").bold()
-                ForEach(Array(alle.enumerated()), id: \.offset) { _, s in Label(s.x, systemImage: s.s == "completed" ? "checkmark.circle.fill" : s.s == "in_progress" ? "circle.dotted.circle" : "circle").foregroundStyle(s.s == "completed" ? .secondary : .primary).font(.callout) }
-            }.padding().frame(maxWidth: .infinity, alignment: .leading).background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 14))
-        case "kommando": if let om = h.om, !om.isEmpty { Text(om).font(.callout).foregroundStyle(.secondary) }; Text("$ " + h.x).font(mono).textSelection(.enabled).lineLimit(apen ? nil : 8).frame(maxWidth: .infinity, alignment: .leading).padding(10).background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 10)).onTapGesture { apen.toggle() }
+            Boks(tittel: Text("\(Text("☑ Todo ").foregroundStyle(Omp.blaa))\(Text("\(alle.filter { $0.s == "completed" }.count)/\(alle.count)").foregroundStyle(Omp.svak))")) {
+                ForEach(Array(alle.enumerated()), id: \.offset) { _, s in Text("\(Text(s.s == "completed" ? "☑ " : "☐ ").foregroundStyle(s.s == "completed" ? Omp.gronn : s.s == "in_progress" ? Omp.blaa : Omp.svak))\(Text(s.x).foregroundStyle(s.s == "in_progress" ? Omp.blaa : Omp.svak))") }
+            }
+        case "kommando":
+            Boks(tittel: Text(h.om.flatMap { $0.isEmpty ? nil : $0 } ?? "Bash").foregroundStyle(Omp.tanke)) {
+                Text("\(Text("$ ").foregroundStyle(Omp.gronn))\(linjer(12))").textSelection(.enabled); if mer { visMer }
+            }
         case "ut":
-            VStack(alignment: .leading, spacing: 4) {
-                if !h.x.isEmpty { Text(apen ? h.x : h.x.split(separator: "\n", omittingEmptySubsequences: false).suffix(10).joined(separator: "\n")).font(mono).foregroundStyle(.secondary).textSelection(.enabled).onTapGesture { apen.toggle() } }
-                if let k = h.kode { Text(h.tid == true ? "Stoppet av tidsgrensen" : k == 0 ? "✓ \(h.sek ?? 0, specifier: "%.1f") s" : "Feilkode \(k)").font(.caption).foregroundStyle(k == 0 ? Color.secondary : .red) } else { Text(siste ? "Kjører …" : "Avbrutt").font(.caption).foregroundStyle(.secondary) }
-            }.padding(.leading, 12).overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 2) }
-        case "fil": DisclosureGroup((h.feil != nil ? "Fikk ikke endret " : h.endret == true ? "Endret " : "Skrev ") + (h.sti ?? "")) { ScrollView(.horizontal) { Text(h.x).font(mono).textSelection(.enabled) } }.font(.callout).tint(.secondary)
+            let feilet = (h.kode ?? 0) != 0, sek = String(format: "%.1f", h.sek ?? 0).replacingOccurrences(of: ".", with: ",")
+            Boks(tittel: Text("Output"), ramme: feilet ? Omp.rod : Omp.strek, fot: Text(h.kode == nil ? (siste ? "kjører …" : "avbrutt") : "⏱ \(sek) s" + (h.tid == true ? " · tidsgrense" : feilet ? " · ✘ \(h.kode ?? 0)" : "")).foregroundStyle(feilet ? Omp.rod : Omp.svak)) {
+                if h.x.isEmpty { Text("(ingen utskrift)").foregroundStyle(Omp.svak) } else { Text(linjer(12, slutt: true)).foregroundStyle(Omp.tanke).textSelection(.enabled); if mer { visMer } }
+            }
+        case "fil":
+            Boks(tittel: Text("\(Text(h.feil != nil ? "✘ " : "✎ ").foregroundStyle(h.feil != nil ? Omp.rod : Omp.blaa))\(Text(h.endret == true ? "Edit: " : "Write: ").foregroundStyle(h.feil != nil ? Omp.rod : Omp.blaa))\(Text(h.sti ?? "…").foregroundStyle(Omp.gul))"), ramme: h.feil != nil ? Omp.rod : Omp.strek) {
+                if let f = h.feil { Text(f).foregroundStyle(Omp.rod) } else { Group { if h.endret == true { diff } else { Text(linjer(12)) } }.textSelection(.enabled); if mer { visMer } }
+            }
         case "svar":
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 Boble(rolle: "assistant", tekst: h.x, avbrutt: false)
-                if let b = h.bevis, !b.isEmpty { DisclosureGroup("Slik sier AI-en at den kontrollerte det") { Text(b).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }.font(.callout) }
-            }.padding().frame(maxWidth: .infinity, alignment: .leading).overlay { RoundedRectangle(cornerRadius: 14).stroke(.tint) }
-        default: Text(h.x).font(.caption).foregroundStyle(.secondary)
+                if let s = h.sek { Text("⏱ " + (s < 60 ? "\(Int(s)) s" : "\(Int(s) / 60) min \(Int(s) % 60) s")).font(.caption.monospaced()).foregroundStyle(Omp.svak) }
+                if let b = h.bevis, !b.isEmpty { Text(b).foregroundStyle(Omp.svak) }
+            }
+        default: Text(h.x).foregroundStyle(Omp.svak)
         }
     }
 }
@@ -314,7 +409,7 @@ struct SporsmalView: View {
     private func tekst(_ n: String) -> Binding<String> { Binding { skrevet[n] ?? "" } set: { skrevet[n] = $0 } }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("AI-en spør deg").bold()
+            Text("? Ask").foregroundStyle(Omp.blaa)
             switch h.metode {
             case "form":
                 ForEach(skjema?.felt ?? []) { f in

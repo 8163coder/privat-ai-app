@@ -3,7 +3,15 @@ import LocalAuthentication
 
 @main struct PrivatAIApp: App {
     @State private var t = Tilstand()
-    var body: some Scene { WindowGroup { Rot().environment(t) } }
+    var body: some Scene {
+        WindowGroup {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-visprove") { NavigationStack { OppdragView(prove: t) }.environment(t) } else { Rot().environment(t) }
+            #else
+            Rot().environment(t)
+            #endif
+        }
+    }
 }
 
 struct Rot: View {
