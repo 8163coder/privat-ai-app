@@ -19,19 +19,19 @@ struct Hoved: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $valgt) {
-                if t.meg?.admin == true { Picker("Visning", selection: $side) { Text("Samtaler").tag("samtaler"); Text("Kode").tag("kode"); Text("Oppgaver").tag("oppgaver") }.pickerStyle(.segmented).listRowSeparator(.hidden).selectionDisabled() }
+                if t.meg?.admin == true { Picker("Visning", selection: $side) { Text("Samtaler").tag("samtaler"); Text("Kode").tag("kode"); Text("Oppgaver").tag("oppgaver") }.pickerStyle(.segmented).listRowSeparator(.hidden).listRowBackground(Omp.bunn).selectionDisabled() }
                 if visning != "samtaler" {
                     ForEach(oppgaveliste) { o in
-                        NavigationLink(value: Valg.oppgave(o.id)) { VStack(alignment: .leading, spacing: 3) { Text(o.tekst).lineLimit(2); Text(o.statustekst + (o.nett ? " · nett" : "")).font(.caption).foregroundStyle(o.aktiv ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary)) } }
+                        NavigationLink(value: Valg.oppgave(o.id)) { VStack(alignment: .leading, spacing: 3) { Text(o.tekst).lineLimit(2); Text(o.statustekst + (o.nett ? " · nett" : "")).font(.caption).foregroundStyle(o.aktiv ? Omp.blaa : Omp.svak) } }.listRowBackground(Omp.bunn)
                             .swipeActions { Button("Slett", systemImage: "trash") { slettes = o }.tint(.red) }
                     }
                 } else { ForEach(treff) { s in
                     NavigationLink(value: Valg.samtale(s)) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(s.tittel).lineLimit(1)
-                            Text(Date(timeIntervalSince1970: s.endret), format: .relative(presentation: .named)).font(.caption).foregroundStyle(.secondary)
+                            Text(Date(timeIntervalSince1970: s.endret), format: .relative(presentation: .named)).font(.caption).foregroundStyle(Omp.svak)
                         }
-                    }
+                    }.listRowBackground(Omp.bunn)
                     .swipeActions { Button("Slett", systemImage: "trash", role: .destructive) { slett(s) } }
                     .contextMenu {
                         Button("Gi nytt navn", systemImage: "pencil") { nyTittel = s.tittel; endres = s }
@@ -39,6 +39,7 @@ struct Hoved: View {
                     }
                 } }
             }
+            .listStyle(.plain).ompside()
             .confirmationDialog(slettes?.prosjekt == true ? "Slette prosjektet?" : "Slette oppgaven?", isPresented: Binding { slettes != nil } set: { if !$0 { slettes = nil } }, titleVisibility: .visible, presenting: slettes) { o in
                 Button("Slett for alltid", role: .destructive) { if valgt == .oppgave(o.id) { valgt = nil }; Task { await t.slett(o) } }
             } message: { o in Text(o.prosjekt ? "All koden, samtalen og filene blir borte." : "Loggen og filene blir borte.") }
@@ -56,7 +57,7 @@ struct Hoved: View {
             case .samtale(let s): ChatView(t, s).id(s.id)
             case .nyOppgave(let u, let p): NyOppgaveView(prosjekt: p) { o in apnet = o; valgt = .oppgave(o.id) }.id(u)
             case .oppgave(let id): if let o = t.oppgaver.first(where: { $0.id == id }) ?? (apnet?.id == id ? apnet : nil) { OppdragView(t, o).id(id) }
-            case nil: ContentUnavailableView("Velg en samtale", systemImage: "bubble.left.and.bubble.right")
+            case nil: Velkomst(overskrift: Text("Velg noe i listen").bold(), under: "eller start noe nytt").frame(maxHeight: .infinity).background(Omp.bunn)
             }
         }
         .task { await t.oppdater(); await t.oppdaterOppgaver() }
@@ -81,6 +82,9 @@ struct ChatView: View {
     @State private var velger = false
     @FocusState private var skriver: Bool
     init(_ t: Tilstand, _ s: Samtale?) { _c = State(initialValue: Chat(t, s)) }
+    #if DEBUG
+    init(prove t: Tilstand) { let c = Chat(t, nil); c.tittel = "Forklar omp"; c.meldinger = [Melding(id: 1, rolle: "user", tekst: "Hva er forskjellen på Kode og Oppgaver?", avbrutt: false), Melding(id: 2, rolle: "assistant", tekst: "**Kode** er for prosjekter du fortsetter på. `Oppgaver` er for engangsjobber.\n\n```\n/plan lag en nettside\n```", avbrutt: false)]; _c = State(initialValue: c) }
+    #endif
     private var statustekst: String? {
         switch c.status { case nil, "skriver": nil; case "ko": "Venter i kø …"; case "sender": "Sender …"; case "opptatt": "Skjermkortet er opptatt. Du er neste i køen …"; case "laster": "Gjør klar modellen …"; default: "Tenker …" }
     }
@@ -94,10 +98,10 @@ struct ChatView: View {
                 if let f = c.feil { Label(f, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.red) }
             }.padding().frame(maxWidth: 760).frame(maxWidth: .infinity)
         }
-        .defaultScrollAnchor(.bottom).scrollDismissesKeyboard(.interactively)
+        .ompside().font(.footnote).defaultScrollAnchor(.bottom).scrollDismissesKeyboard(.interactively)
         .overlay {
             if c.laster { ProgressView() }
-            else if c.meldinger.isEmpty && c.status == nil { ContentUnavailableView("Hva lurer du på?", systemImage: "sparkles", description: Text("Alt du skriver blir på din egen server.")) }
+            else if c.meldinger.isEmpty && c.status == nil { Velkomst(overskrift: Text("Hva lurer du på?").bold(), under: "Alt du skriver blir på din egen server.") }
         }
         .safeAreaInset(edge: .bottom) { felt }
         .navigationTitle(c.tittel)
@@ -118,6 +122,7 @@ struct ChatView: View {
     }
     private var felt: some View {
         VStack(alignment: .leading, spacing: 8) {
+        HStack(spacing: 8) { Text("π").foregroundStyle(Omp.svak); Text(modell == "koding" ? "◒ Muse Glimmer" : "◒ Gemma").foregroundStyle(Omp.lilla).fixedSize(); Rectangle().fill(Omp.strek).frame(height: 1); Text(tenk == "low" ? "rask" : tenk == "medium" ? "vanlig" : "grundig").foregroundStyle(Omp.svak).fixedSize() }.font(.caption)
         if !c.vedlegg.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack { ForEach(c.vedlegg) { v in
@@ -132,7 +137,7 @@ struct ChatView: View {
         HStack(alignment: .bottom, spacing: 10) {
             Button { velger = true } label: { Image(systemName: "plus.circle.fill").font(.system(size: 34)).symbolRenderingMode(.hierarchical) }.accessibilityLabel("Legg ved fil")
             TextField("Skriv en melding", text: $c.utkast, axis: .vertical).lineLimit(1...7).focused($skriver)
-                .padding(.horizontal, 14).padding(.vertical, 10).background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 20))
+                .ompfelt()
             if c.status != nil {
                 Button { Task { await c.stopp() } } label: { Image(systemName: "stop.circle.fill").font(.system(size: 34)) }.accessibilityLabel("Stopp svaret")
             } else {
@@ -140,7 +145,7 @@ struct ChatView: View {
                     .disabled(!c.kanSende)
             }
         }
-        }.padding(.horizontal).padding(.vertical, 8).frame(maxWidth: 760).frame(maxWidth: .infinity).background(.bar)
+        }.padding(.horizontal).padding(.vertical, 8).frame(maxWidth: 760).frame(maxWidth: .infinity).fontDesign(.monospaced).background(Omp.bunn)
     }
 }
 
@@ -152,8 +157,7 @@ struct Boble: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(deler[0]).textSelection(.enabled)
                 ForEach(Array(deler.dropFirst().enumerated()), id: \.offset) { _, f in Label(String(f.prefix { $0 != "\n" }), systemImage: "doc.text").font(.callout).foregroundStyle(.secondary) }
-            }.padding(.horizontal, 14).padding(.vertical, 10).background(.tint.opacity(0.16), in: .rect(cornerRadius: 18))
-                .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 40)
+            }.padding(.horizontal, 12).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading).background(Omp.flate).overlay(alignment: .leading) { Rectangle().fill(Omp.lilla).frame(width: 3) }
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(Array(Del.del(tekst).enumerated()), id: \.offset) { _, d in
@@ -168,8 +172,8 @@ struct Boble: View {
 struct Kodeblokk: View {
     let tekst: String
     var body: some View {
-        ScrollView(.horizontal) { Text(tekst).font(.callout.monospaced()).textSelection(.enabled).padding(12).padding(.trailing, 36) }
-            .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 10))
+        ScrollView(.horizontal) { Text(tekst).font(.footnote.monospaced()).textSelection(.enabled).padding(12).padding(.trailing, 36) }
+            .overlay { RoundedRectangle(cornerRadius: 7).stroke(Omp.strek) }
             .overlay(alignment: .topTrailing) { Button { kopier(tekst) } label: { Image(systemName: "doc.on.doc").padding(10) }.accessibilityLabel("Kopier koden") }
     }
 }
@@ -197,6 +201,8 @@ struct Del: Equatable {
             if r.hasPrefix("- ") || r.hasPrefix("* ") { return inn + "•  " + r.dropFirst(2) }
             return String(l)
         }.joined(separator: "\n")
-        return (try? AttributedString(markdown: linjer, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+        guard var ut = try? AttributedString(markdown: linjer, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) else { return AttributedString(s) }
+        for r in ut.runs { if let i = r.inlinePresentationIntent { if i.contains(.code) { ut[r.range].foregroundColor = Omp.gul } else if i.contains(.stronglyEmphasized) { ut[r.range].foregroundColor = Omp.f(0xD06FED) } } }   // samme farger som omp
+        return ut
     }
 }

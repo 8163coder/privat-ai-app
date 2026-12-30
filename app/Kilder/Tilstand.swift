@@ -10,6 +10,9 @@ import Observation
     var nyKode: String?          // gjenopprettingskoden vises én gang
     var feil: String?
 
+    #if DEBUG
+    var prove = false
+    #endif
     init(api: API = API(token: Nokkelring.les())) { self.api = api; innlogget = api.token != nil }
 
     func tatt(_ i: Innlogging) {
@@ -27,12 +30,18 @@ import Observation
         feil = e.localizedDescription
     }
     func oppdater() async {
+        #if DEBUG
+        if prove { return }
+        #endif
         do {
             meg = try await api.kall("GET", "/meg")
             samtaler = try await api.kall("GET", "/samtaler")
         } catch { vis(error) }
     }
     func oppdaterOppgaver() async {
+        #if DEBUG
+        if prove { return }
+        #endif
         guard meg?.admin == true else { return }
         do { oppgaver = try await api.kall("GET", "/oppgaver") } catch { vis(error) }
     }

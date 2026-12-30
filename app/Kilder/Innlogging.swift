@@ -13,8 +13,8 @@ struct InnloggingView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                Image(systemName: "bubble.left.and.text.bubble.right.fill").font(.system(size: 52)).foregroundStyle(.tint).padding(.top, 50)
-                Text("Privat AI").font(.largeTitle.bold())
+                Logo().padding(.top, 60)
+                Text("Privat AI").font(.title3.bold())
                 Picker("", selection: $modus) { ForEach(Modus.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.segmented).labelsHidden()
                 VStack(spacing: 12) {
                     if modus == .ny { felt("Invitasjonskode", $kode) }
@@ -24,14 +24,15 @@ struct InnloggingView: View {
                         #if os(iOS)
                         .textContentType(modus == .inn ? .password : .newPassword)
                         #endif
-                        .padding(14).background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 12)).onSubmit { if klar { send() } }
+                        .ompfelt().onSubmit { if klar { send() } }
                 }
                 if let feil { Text(feil).font(.callout).foregroundStyle(.red).multilineTextAlignment(.center) }
-                Button(action: send) { Group { if jobber { ProgressView() } else { Text(modus == .glemt ? "Lag nytt passord" : modus.rawValue).bold() } }.frame(maxWidth: .infinity, minHeight: 28) }
-                    .buttonStyle(.borderedProminent).controlSize(.large).disabled(!klar)
+                Button(action: send) { Group { if jobber { ProgressView() } else { Text(modus == .glemt ? "Lag nytt passord" : modus.rawValue).bold() } }}
+                    .buttonStyle(Ompknapp()).disabled(!klar)
                 Text(modus == .ny ? "Du får invitasjonskoden av den som driver serveren." : "Samtalene krypteres med ditt passord og ligger på en privat server.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }.padding(24).frame(maxWidth: 460).frame(maxWidth: .infinity)
         }
+        .ompside()
         .onChange(of: modus) { feil = nil; kode = ""; passord = "" }
     }
     private func felt(_ n: String, _ b: Binding<String>) -> some View {
@@ -39,7 +40,7 @@ struct InnloggingView: View {
             #if os(iOS)
             .textInputAutocapitalization(.never)
             #endif
-            .padding(14).background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 12))
+            .ompfelt()
     }
     private func send() {
         jobber = true; feil = nil

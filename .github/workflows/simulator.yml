@@ -21,8 +21,7 @@ jobs:
           xcrun simctl launch "$ID" com.elm-as.privatai; sleep 10
           xcrun simctl io "$ID" screenshot skjerm.png
           xcrun simctl spawn "$ID" launchctl list | grep com.elm-as.privatai
-          xcrun simctl terminate "$ID" com.elm-as.privatai; xcrun simctl launch "$ID" com.elm-as.privatai -visprove; sleep 8
-          xcrun simctl io "$ID" screenshot kode.png
-          xcrun simctl spawn "$ID" launchctl list | grep com.elm-as.privatai
+          for v in kode ny chat liste innst; do xcrun simctl terminate "$ID" com.elm-as.privatai || true; xcrun simctl launch "$ID" com.elm-as.privatai -visprove $v; sleep 7
+          xcrun simctl io "$ID" screenshot $v.png; xcrun simctl spawn "$ID" launchctl list | grep com.elm-as.privatai; done
       - uses: actions/upload-artifact@v4
         with: {name: skjerm, path: "app/*.png"}

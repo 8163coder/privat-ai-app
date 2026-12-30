@@ -14,7 +14,7 @@ struct Innstillinger: View {
         NavigationStack {
             Form {
                 Section("Konto") { LabeledContent("Innlogget som", value: t.meg?.navn ?? "–"); Toggle("Lås appen med Face ID", isOn: $laas) }
-                if t.meg?.admin == true { Section { NavigationLink("Brukere og invitasjoner") { AdminView() } } }
+                if t.meg?.admin == true { Section { NavigationLink("Brukere og invitasjoner") { AdminView() }; NavigationLink("Ord som aldri skal på nett") { VernordView() } } }
                 Section("Bytt passord") {
                     SecureField("Nåværende passord", text: $gammelt); SecureField("Nytt passord (minst 10 tegn)", text: $nytt)
                     Button("Bytt passord") { gjor("Passordet er byttet. Andre enheter er logget ut.") { _ = try await t.api.kall("POST", "/passord", ["gammelt": gammelt, "nytt": nytt], som: Tomt.self); gammelt = ""; nytt = ""; await last() } }.disabled(gammelt.isEmpty || nytt.count < 10)
@@ -33,7 +33,7 @@ struct Innstillinger: View {
                     Button("Slett kontoen min", role: .destructive) { vilSlette = true }
                 }
             }
-            .navigationTitle("Innstillinger").toolbar { Button("Ferdig") { lukk() } }.task { await last() }
+            .ompside().navigationTitle("Innstillinger").toolbar { Button("Ferdig") { lukk() } }.task { await last() }
             .alert("Slette kontoen?", isPresented: $vilSlette) {
                 SecureField("Passord", text: $slettPassord)
                 Button("Avbryt", role: .cancel) { slettPassord = "" }
@@ -73,7 +73,7 @@ struct AdminView: View {
             }
             if let feil { Text(feil).foregroundStyle(.red) }
         }
-        .navigationTitle("Brukere").task { gjor {} }
+        .ompside().navigationTitle("Brukere").task { gjor {} }
         .confirmationDialog("Slette \(slettes?.navn ?? "") og alle samtalene?", isPresented: Binding { slettes != nil } set: { if !$0 { slettes = nil } }, titleVisibility: .visible) {
             Button("Slett for alltid", role: .destructive) { if let b = slettes { gjor { _ = try await t.api.kall("DELETE", "/admin/brukere/\(b.id)", som: Tomt.self) } } }
         }

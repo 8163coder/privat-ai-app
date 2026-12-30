@@ -132,25 +132,42 @@ struct NyOppgaveView: View {
         switch maskin?.vpn { case "ok": return prosjekt ? "Alt går gjennom VPN. Da kan du aldri legge filer inn i dette prosjektet." : "Alt går gjennom VPN. Da kan du ikke legge ved filer."
         case "nede": return "VPN er nede akkurat nå, så nettet er stengt."; default: return "VPN er ikke satt opp ennå, så nettet er stengt." }
     }
+    @State private var vern = false
+    private static let tips = ["Start med /plan, så får du godkjenne planen først.", "Skriv til den mens den jobber. Den får det med seg.", "/compact korter ned en lang samtale.", "Lukk appen når du vil. Den jobber videre."]
+    @State private var tips = Self.tips.randomElement()!
     var body: some View {
-        Form {
-            Section { TextField(prosjekt ? "For eksempel: Lag en nettside der jeg kan føre utgifter, med mørk modus og søk." : "Hva skal AI-en gjøre?", text: $tekst, axis: .vertical).lineLimit(5...14) }
-                header: { Text(prosjekt ? "Hva skal vi bygge?" : "Hva skal AI-en gjøre?") }
-                footer: { Text(prosjekt ? "Prosjektet blir liggende på AI-ens egen maskin. Den koder, tester og lagrer selv, også når telefonen er av." : "Den jobber på en blank maskin som slettes etterpå.") }
-            Section {
-                ForEach(filer, id: \.self) { u in HStack { Label(u.lastPathComponent, systemImage: "doc"); Spacer(); Button("Fjern", systemImage: "xmark") { filer.removeAll { $0 == u } }.labelStyle(.iconOnly).buttonStyle(.borderless) } }
-                Button("Legg ved filer", systemImage: "paperclip") { velger = true }.disabled(nett)
-            } footer: { Text("Opptil 95 MB hver. Pakk mapper til en zip-fil først.") }
-            Section {
-                Toggle("La den bruke internett", isOn: $nett).disabled(!filer.isEmpty || maskin?.vpn != "ok")
-                Picker("Høyeste tid", selection: $timer) { Text("1 time").tag(1); Text("3 timer").tag(3); Text("8 timer").tag(8); Text("Hele døgnet").tag(24) }
-            } footer: { Text(nettinfo) }
-            if let feil { Label(feil, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
-            Button { Task { await start() } } label: { HStack { if starter { ProgressView() }; Text(starter ? "Starter …" : prosjekt ? "Start prosjektet" : "Start oppgaven") }.frame(maxWidth: .infinity) }
-                .disabled(starter || tekst.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Velkomst(overskrift: Text("omp \(Text("◒ Muse Glimmer").foregroundStyle(Omp.lilla)) \(Text(maskin?.vpn == "ok" ? "· vpn på" : maskin?.vpn == "nede" ? "· vpn nede" : "· uten nett").foregroundStyle(maskin?.vpn == "ok" ? Omp.gronn : Omp.svak))"), under: "Tips: " + tips)
+                Boks(tittel: Text(prosjekt ? "Hva skal vi bygge?" : "Hva skal AI-en gjøre?").foregroundStyle(Omp.blaa)) {
+                    TextField(prosjekt ? "Lag en nettside der jeg kan føre utgifter, med mørk modus og søk." : "Finn ut hvilke servere denne appen snakker med.", text: $tekst, axis: .vertical).lineLimit(5...14).font(.body.monospaced())
+                }
+                Text(prosjekt ? "Prosjektet blir liggende på AI-ens egen maskin. Den koder, tester og lagrer selv, også når telefonen er av." : "Den jobber på en blank maskin som slettes etterpå.").foregroundStyle(Omp.svak)
+                Boks(tittel: Text("Filer").foregroundStyle(Omp.svak)) {
+                    ForEach(filer, id: \.self) { u in HStack { Text(u.lastPathComponent).foregroundStyle(Omp.gul).lineLimit(1); Spacer(); Button("Fjern", systemImage: "xmark") { filer.removeAll { $0 == u } }.labelStyle(.iconOnly) } }
+                    Button { velger = true } label: { Text("+ Legg ved filer").frame(maxWidth: .infinity, minHeight: 30, alignment: .leading).contentShape(.rect) }.buttonStyle(.plain).foregroundStyle(nett ? Omp.svak : Omp.blaa).disabled(nett)
+                }
+                Button { nett.toggle() } label: {
+                    HStack(alignment: .top, spacing: 10) { Text(nett ? "[x]" : "[ ]").foregroundStyle(nett ? Omp.gronn : Omp.svak); VStack(alignment: .leading, spacing: 3) { Text("La den bruke internett"); Text(nettinfo).foregroundStyle(Omp.svak).multilineTextAlignment(.leading) } }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+                }.buttonStyle(.plain).disabled(!filer.isEmpty || maskin?.vpn != "ok").accessibilityAddTraits(nett ? .isSelected : [])
+                HStack { Text("Høyeste tid"); Spacer(); Picker("Høyeste tid", selection: $timer) { Text("1 time").tag(1); Text("3 timer").tag(3); Text("8 timer").tag(8); Text("Hele døgnet").tag(24) }.labelsHidden() }
+                if let feil { Text(feil).foregroundStyle(Omp.rod) }
+                Button { Task { await start() } } label: { HStack { if starter { ProgressView() }; Text(starter ? "Starter …" : prosjekt ? "Start prosjektet" : "Start oppgaven") } }.buttonStyle(Ompknapp())
+                    .disabled(starter || tekst.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }.font(.footnote).padding().frame(maxWidth: 760).frame(maxWidth: .infinity)
         }
+        .ompside().scrollDismissesKeyboard(.interactively)
+        .onChange(of: nett) { _, paa in if paa { Task { let l: [String]? = try? await t.api.kall("GET", "/vernord"); if l?.isEmpty != false { nett = false; vern = true } } } }
+        .sheet(isPresented: $vern) { NavigationStack { VernordView() } }
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .navigationTitle(prosjekt ? "Nytt prosjekt" : "Ny oppgave")
-        .task { maskin = try? await t.api.kall("GET", "/maskin"); if maskin?.klar == false { feil = "AI-maskinen er ikke tilgjengelig akkurat nå." } }
+        .task {
+            #if DEBUG
+            if t.prove { return }
+            #endif
+            maskin = try? await t.api.kall("GET", "/maskin"); if maskin?.klar == false { feil = "AI-maskinen er ikke tilgjengelig akkurat nå." } }
         .fileImporter(isPresented: $velger, allowedContentTypes: [.item], allowsMultipleSelection: true) { r in if case .success(let u) = r { filer += u.filter { !filer.contains($0) }; filer = Array(filer.prefix(20)); nett = false } }
     }
     private func start() async {
