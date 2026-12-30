@@ -21,6 +21,26 @@ struct Ompknapp: ButtonStyle {
         configuration.label.bold().foregroundStyle(Omp.blaa).frame(maxWidth: .infinity, minHeight: 46).background(Omp.blaa.opacity(configuration.isPressed ? 0.25 : 0.06), in: .rect(cornerRadius: 8)).overlay { RoundedRectangle(cornerRadius: 8).stroke(Omp.blaa) }.opacity(paa ? 1 : 0.4)
     }
 }
+/// Faner som på nettsiden, i stedet for telefonens egne.
+struct Faner<V: Hashable>: View {
+    let navn: String; @Binding var valgt: V; let valg: [(V, String)]
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(valg, id: \.0) { v, n in
+                Button { valgt = v } label: { Text(n).font(.footnote.monospaced()).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(v == valgt ? Omp.blaa : Omp.tekst).frame(maxWidth: .infinity, minHeight: 40).background(v == valgt ? Omp.blaa.opacity(0.14) : .clear, in: .rect(cornerRadius: 6)).contentShape(.rect) }
+                    .buttonStyle(.plain).accessibilityAddTraits(v == valgt ? .isSelected : [])
+            }
+        }.padding(3).overlay { RoundedRectangle(cornerRadius: 8).stroke(Omp.strek) }.accessibilityElement(children: .contain).accessibilityLabel(navn)
+    }
+}
+#if os(iOS)
+/// Titlene øverst følger ikke skriften ellers, så de settes for hele appen.
+@MainActor func ompTitler() {
+    func skrift(_ s: UIFont.TextStyle) -> UIFont { let d = UIFontDescriptor.preferredFontDescriptor(withTextStyle: s); return UIFont(descriptor: (d.withDesign(.monospaced) ?? d).withSymbolicTraits(.traitBold) ?? d, size: 0) }
+    UINavigationBar.appearance().largeTitleTextAttributes = [.font: skrift(.title2)]
+    UINavigationBar.appearance().titleTextAttributes = [.font: skrift(.subheadline)]
+}
+#endif
 extension View {
     /// Mørk flate og fast bredde på bokstavene, på alle sider.
     func ompside() -> some View { scrollContentBackground(.hidden).background(Omp.bunn).foregroundStyle(Omp.tekst).fontDesign(.monospaced) }

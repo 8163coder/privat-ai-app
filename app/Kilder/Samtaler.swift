@@ -19,7 +19,7 @@ struct Hoved: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $valgt) {
-                if t.meg?.admin == true { Picker("Visning", selection: $side) { Text("Samtaler").tag("samtaler"); Text("Kode").tag("kode"); Text("Oppgaver").tag("oppgaver") }.pickerStyle(.segmented).listRowSeparator(.hidden).listRowBackground(Omp.bunn).selectionDisabled() }
+                if t.meg?.admin == true { Faner(navn: "Visning", valgt: $side, valg: [("samtaler", "Samtaler"), ("kode", "Kode"), ("oppgaver", "Oppgaver")]).listRowSeparator(.hidden).listRowBackground(Omp.bunn).selectionDisabled() }
                 if visning != "samtaler" {
                     ForEach(oppgaveliste) { o in
                         NavigationLink(value: Valg.oppgave(o.id)) { VStack(alignment: .leading, spacing: 3) { Text(o.tekst).lineLimit(2); Text(o.statustekst + (o.nett ? " · nett" : "")).font(.caption).foregroundStyle(o.aktiv ? Omp.blaa : Omp.svak) } }.listRowBackground(Omp.bunn)

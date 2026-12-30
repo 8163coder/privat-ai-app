@@ -21,8 +21,10 @@ jobs:
           xcrun simctl launch "$ID" com.elm-as.privatai; sleep 10
           xcrun simctl io "$ID" screenshot skjerm.png
           xcrun simctl spawn "$ID" launchctl list | grep com.elm-as.privatai
-          for v in kode ny chat liste innst; do xcrun simctl terminate "$ID" com.elm-as.privatai || true; P=$(xcrun simctl launch "$ID" com.elm-as.privatai -visprove $v | awk '{print $NF}'); sleep 7
-          xcrun simctl io "$ID" screenshot $v.png; ps -o %cpu=,time= -p $P; if [ $(stat -f %z $v.png) -lt 60000 ]; then echo "TOM $v"; sample $P 2 -file $v.txt >/dev/null || true; sleep 18; xcrun simctl io "$ID" screenshot $v-senere.png; fi
-          xcrun simctl spawn "$ID" launchctl list | grep com.elm-as.privatai; done
+          for v in kode ny chat liste innst; do xcrun simctl terminate "$ID" com.elm-as.privatai || true; P=$(xcrun simctl launch "$ID" com.elm-as.privatai -visprove $v | awk '{print $NF}')
+          for n in $(seq 12); do sleep 5; xcrun simctl io "$ID" screenshot $v.png; [ $(stat -f %z $v.png) -gt 90000 ] && break; done; sleep 4; xcrun simctl io "$ID" screenshot $v.png
+          echo "BILDE $v forsok=$n bytes=$(stat -f %z $v.png)"; [ $(stat -f %z $v.png) -gt 90000 ] || { sample $P 2 -file $v.txt >/dev/null || true; TOM=1; }
+          xcrun simctl spawn "$ID" launchctl list | grep com.elm-as.privatai; done; [ -z "${TOM:-}" ]
       - uses: actions/upload-artifact@v4
+        if: always()
         with: {name: skjerm, path: "app/*.[pt][nx][gt]"}

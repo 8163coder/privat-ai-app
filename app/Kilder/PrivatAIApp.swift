@@ -3,6 +3,9 @@ import LocalAuthentication
 
 @main struct PrivatAIApp: App {
     @State private var t = Tilstand()
+    #if os(iOS)
+    init() { ompTitler() }
+    #endif
     var body: some Scene {
         WindowGroup {
             #if DEBUG

@@ -15,7 +15,7 @@ struct InnloggingView: View {
             VStack(spacing: 18) {
                 Logo().padding(.top, 60)
                 Text("Privat AI").font(.title3.bold())
-                Picker("", selection: $modus) { ForEach(Modus.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.segmented).labelsHidden()
+                Faner(navn: "Innlogging", valgt: $modus, valg: Modus.allCases.map { ($0, $0.rawValue) })
                 VStack(spacing: 12) {
                     if modus == .ny { felt("Invitasjonskode", $kode) }
                     felt("Brukernavn", $navn).textContentType(.username)

@@ -150,7 +150,7 @@ struct NyOppgaveView: View {
                 Button { nett.toggle() } label: {
                     HStack(alignment: .top, spacing: 10) { Text(nett ? "[x]" : "[ ]").foregroundStyle(nett ? Omp.gronn : Omp.svak); VStack(alignment: .leading, spacing: 3) { Text("La den bruke internett"); Text(nettinfo).foregroundStyle(Omp.svak).multilineTextAlignment(.leading) } }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
                 }.buttonStyle(.plain).disabled(!filer.isEmpty || maskin?.vpn != "ok").accessibilityAddTraits(nett ? .isSelected : [])
-                HStack { Text("Høyeste tid"); Spacer(); Picker("Høyeste tid", selection: $timer) { Text("1 time").tag(1); Text("3 timer").tag(3); Text("8 timer").tag(8); Text("Hele døgnet").tag(24) }.labelsHidden() }
+                HStack { Text("Høyeste tid"); Spacer(); Menu { Picker("Høyeste tid", selection: $timer) { Text("1 time").tag(1); Text("3 timer").tag(3); Text("8 timer").tag(8); Text("Hele døgnet").tag(24) } } label: { Text((timer == 1 ? "1 time" : timer == 24 ? "Hele døgnet" : "\(timer) timer") + " ▾").foregroundStyle(Omp.blaa).frame(minHeight: 44) } }
                 if let feil { Text(feil).foregroundStyle(Omp.rod) }
                 Button { Task { await start() } } label: { HStack { if starter { ProgressView() }; Text(starter ? "Starter …" : prosjekt ? "Start prosjektet" : "Start oppgaven") } }.buttonStyle(Ompknapp())
                     .disabled(starter || tekst.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
